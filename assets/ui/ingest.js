@@ -8,6 +8,47 @@
   'use strict';
   var OBOL = root.OBOL = root.OBOL || {};
 
+  function _normalizeUtf16Text(s) {
+    if (OBOL._parserCommon && typeof OBOL._parserCommon._normalize_utf16_text === 'function') {
+      return OBOL._parserCommon._normalize_utf16_text(s);
+    }
+    var str = String(s == null ? '' : s);
+    if (!str) return '';
+    if (str.indexOf('\uFEFF') >= 0) str = str.replace(/\uFEFF/g, '');
+    if (str.indexOf('\x00') >= 0) str = str.replace(/\x00/g, '');
+    return str;
+  }
+  function decodeTextFileBytes(buf) {
+    if (typeof buf === 'string') return _normalizeUtf16Text(buf);
+    if (!buf) return '';
+    var u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    if (!u8.length) return '';
+    var enc = 'utf-8';
+    if (u8.length >= 2 && u8[0] === 0xff && u8[1] === 0xfe) enc = 'utf-16le';
+    else if (u8.length >= 2 && u8[0] === 0xfe && u8[1] === 0xff) enc = 'utf-16be';
+    else {
+      var probeLen = Math.min(u8.length, 512), oddZero = 0, evenZero = 0;
+      for (var bi = 0; bi < probeLen; bi++) {
+        if (u8[bi] === 0) { if (bi % 2 === 1) oddZero++; else evenZero++; }
+      }
+      if (probeLen >= 8 && oddZero > (probeLen * 0.25) && evenZero < (probeLen * 0.1)) enc = 'utf-16le';
+      else if (probeLen >= 8 && evenZero > (probeLen * 0.25) && oddZero < (probeLen * 0.1)) enc = 'utf-16be';
+    }
+    var decoded = '';
+    if (typeof TextDecoder === 'function') {
+      try { decoded = new TextDecoder(enc, { fatal: false }).decode(u8); } catch (_tdErr) {}
+    }
+    if (!decoded) {
+      var step = (enc === 'utf-16le' || enc === 'utf-16be') ? 2 : 1, chunks = [];
+      for (var i = 0; i < u8.length; i += step) {
+        if (enc === 'utf-16le' && i + 1 < u8.length) chunks.push(String.fromCharCode(u8[i] | (u8[i + 1] << 8)));
+        else if (enc === 'utf-16be' && i + 1 < u8.length) chunks.push(String.fromCharCode((u8[i] << 8) | u8[i + 1]));
+        else chunks.push(String.fromCharCode(u8[i]));
+      }
+      decoded = chunks.join('');
+    }
+    return _normalizeUtf16Text(decoded);
+  }
   function _stripAnsi(s) {
     return String(s || '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, '');
   }
@@ -26,9 +67,9 @@
   var _PROMPT_LINE = [
     /^\s*(?:[┌╭]──.*)?[└╰]─\s*[#$%>]\s+(\S.*)$/,                         // Kali/Parrot two-line prompt (cmd on └─$ or ╰─$)
     /^\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@[\w.\-]+(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)\]?\s*[#$%]\s+(\S.*)$/, // user@host:cwd$ or [user@host cwd]$ cmd
-    /^(?:\*?Evil-WinRM\*?\s+)?PS\s+[A-Za-z]:[^>]*>\s+(\S.*)$/,           // PowerShell PS C:\...> cmd, incl. *Evil-WinRM* PS prefix
-    /^\s*[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*[^\\/:*?"<>|\r\n]*>\s+(\S.*)$/, // Windows cmd.exe C:\Users\bob> cmd
-    /^\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>\s+(\S.*)$/, // Windows OpenSSH user@HOST C:\path> cmd
+    /^\s*(?:\*?Evil-WinRM\*?\s+)?PS(?:\s+[A-Za-z]:[^>\r\n]*)?>\s+(\S.*)$/,        // PowerShell PS> or PS C:\...> cmd, incl. *Evil-WinRM* PS prefix
+    /^\s*(?![^\r\n]*(?:[-=]|\.(?:exe|dll|bat|cmd|ps1|vbs|js|py|msc|sys|msi|txt|log|ini|cfg|conf|xml)\b[^>\r\n]*)>)[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*[^\\/:*?"<>|\r\n]*>\s*(\S.*)$/, // Windows cmd.exe C:\Users\bob>cmd or C:\Users\bob> cmd
+    /^\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>\s*(\S.*)$/, // Windows OpenSSH user@HOST C:\path>cmd
     /^\s*(?:sh|bash|zsh|dash|ksh)-[\d.]+\s*[#$]\s+(\S.*)$/,              // sh-5.1$ / bash-5.1# cmd
     /^\s*SQL\s*\([^)]*\)\s*>\s*(\S.*)$/i,                                // impacket-mssqlclient: SQL (sa dbo@master)> cmd
     /^\s*(?:mysql|MariaDB\s*\[[^\]]*\])\s*>\s*(\S.*)$/i,                 // mysql> or MariaDB [db]> cmd
@@ -42,9 +83,9 @@
     null, null, null, null, null, null,
     'mssqlclient', 'mysql', 'psql', 'smbclient', 'rpcclient', 'ftp', 'meterpreter'
   ];
-  var _SESSION_LAUNCHER_HEAD_RE = /^(?:evil-winrm|impacket-(?:mssqlclient|psexec|wmiexec|smbexec)|(?:mssqlclient|psexec|wmiexec|smbexec)(?:\.py)?|ssh|ftp|lftp|mysql|mariadb|psql)$/i;
-  var _TARGET_OR_REPL_PROMPT_HEAD_RE = /^(?:\s*(?:\*?Evil-WinRM\*?\s*)?PS(?:\s+[A-Za-z]:[^>\r\n]*)?>|\s*[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]*\\)*[^\\/:*?"<>|\r\n]*>|\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>|\s*SQL(?:\s*\([^)]*\))?\s*>|\s*(?:mysql|MariaDB\s*\[[^\]]*\])\s*>|\s*[a-zA-Z_][a-zA-Z0-9_]*=[#>-](?=\s|$)|\s*smb:\s*\\[^>]*>|\s*ftp>|\s*meterpreter\s*>|\s*(?:sh|bash|zsh|dash|ksh)-[\d.]+\s*[#$]|\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@(?!kali\b|hacky\b|parrot\b|attacker\b|localhost\b|bt\b|siunam\b|pwnbox\b|offsec\b)[\w.\-]+(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)?\]?\s*[#$%])/i;
-  var _EMPTY_TARGET_OR_REPL_PROMPT_RE = /^(?:\s*(?:\*?Evil-WinRM\*?\s*)?PS(?:\s+[A-Za-z]:[^>\r\n]*)?>|\s*[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]*\\)*[^\\/:*?"<>|\r\n]*>|\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>|\s*SQL(?:\s*\([^)]*\))?\s*>|\s*(?:mysql|MariaDB\s*\[[^\]]*\])\s*>|\s*[a-zA-Z_][a-zA-Z0-9_]*=[#>-]|\s*smb:\s*\\[^>]*>|\s*ftp>|\s*meterpreter\s*>|\s*(?:sh|bash|zsh|dash|ksh)-[\d.]+\s*[#$]|\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@(?!kali\b|hacky\b|parrot\b|attacker\b|localhost\b|bt\b|siunam\b|pwnbox\b|offsec\b)[\w.\-]+(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)?\]?\s*[#$%])\s*$/i;
+  var _SESSION_LAUNCHER_HEAD_RE = /^(?:evil-winrm|impacket-(?:mssqlclient|psexec|wmiexec|smbexec)|(?:mssqlclient|psexec|wmiexec|smbexec)(?:\.py)?|ssh|ftp|lftp|mysql|mariadb|psql|penelope|nc|ncat|netcat|pwncat(?:-cs)?|socat|msfconsole)$/i;
+  var _TARGET_OR_REPL_PROMPT_HEAD_RE = /^(?:\s*(?:\*?Evil-WinRM\*?\s*)?PS(?:\s+[A-Za-z]:[^>\r\n]*)?>|\s*(?![^\r\n]*(?:[-=]|\.(?:exe|dll|bat|cmd|ps1|vbs|js|py|msc|sys|msi|txt|log|ini|cfg|conf|xml)\b[^>\r\n]*)>)[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]*\\)*[^\\/:*?"<>|\r\n]*>|\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>|\s*SQL(?:\s*\([^)]*\))?\s*>|\s*(?:mysql|MariaDB\s*\[[^\]]*\])\s*>|\s*[a-zA-Z_][a-zA-Z0-9_]*=[#>-](?=\s|$)|\s*smb:\s*\\[^>]*>|\s*ftp>|\s*meterpreter\s*>|\s*(?:sh|bash|zsh|dash|ksh)-[\d.]+\s*[#$]|\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@(?!kali\b|hacky\b|parrot\b|attacker\b|localhost\b|bt\b|siunam\b|pwnbox\b|offsec\b)[\w.\-]+(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)?\]?\s*[#$%])/i;
+  var _EMPTY_TARGET_OR_REPL_PROMPT_RE = /^(?:\s*(?:\*?Evil-WinRM\*?\s*)?PS(?:\s+[A-Za-z]:[^>\r\n]*)?>|\s*(?![^\r\n]*(?:[-=]|\.(?:exe|dll|bat|cmd|ps1|vbs|js|py|msc|sys|msi|txt|log|ini|cfg|conf|xml)\b[^>\r\n]*)>)[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]*\\)*[^\\/:*?"<>|\r\n]*>|\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\[^*?<>|\r\n]*>|\s*SQL(?:\s*\([^)]*\))?\s*>|\s*(?:mysql|MariaDB\s*\[[^\]]*\])\s*>|\s*[a-zA-Z_][a-zA-Z0-9_]*=[#>-]|\s*smb:\s*\\[^>]*>|\s*ftp>|\s*meterpreter\s*>|\s*(?:sh|bash|zsh|dash|ksh)-[\d.]+\s*[#$]|\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@(?!kali\b|hacky\b|parrot\b|attacker\b|localhost\b|bt\b|siunam\b|pwnbox\b|offsec\b)[\w.\-]+(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)?\]?\s*[#$%])\s*$/i;
   var _PATH_PRINTING_VERBS_RE = /^(?:pwd|which|whereis|find|locate|realpath|readlink)$/i;
 
   function _isSessionLauncherCmd(cmd) {
@@ -79,7 +120,7 @@
     return q;
   }
 
-  function _isWrappedPathContinuation(cmdStr, curRawLine, nextRawLine) {
+  function _isWrappedPathContinuation(cmdStr, curRawLine, nextRawLine, rawLines, nextIdx) {
     var curClean = _stripAnsi(curRawLine);
     if (!cmdStr) return false;
     var nextClean = _stripAnsi(nextRawLine);
@@ -91,6 +132,16 @@
       var openQ = _unclosedQuoteChar(cmdStr);
       if (openQ && nextClean.indexOf(openQ) >= 0) return true;
       if (openQ && /^(?:@for\b|Users\\|[A-Za-z]:\\|%[a-zA-Z]\b|[A-Za-z]*SilentlyContinue\b)/.test(nextClean)) return true;
+      if (openQ && curClean.length >= 60 && nextClean.length >= 60 && Array.isArray(rawLines) && typeof nextIdx === 'number') {
+        var probeCmd = cmdStr;
+        for (var k = nextIdx; k < rawLines.length && k < nextIdx + 6; k++) {
+          var kc = _stripAnsi(rawLines[k]);
+          if (!kc || /^[ \t]/.test(kc) || /^\s*[┌╭]──/.test(kc) || /^\s*[└╰]─\s*[#$%>]/.test(kc) || _promptCmd(rawLines[k]) || _EMPTY_TARGET_OR_REPL_PROMPT_RE.test(kc)) break;
+          probeCmd = _joinWrappedLine(probeCmd, kc);
+          if (!_unclosedQuoteChar(probeCmd)) return true;
+          if (kc.length < 60) break;
+        }
+      }
       if (/^[A-Za-z]*\s*SilentlyContinue\b|\|\s*(?:Select-Object|ForEach-Object|Where-Object)\b/i.test(nextClean)) return true;
     }
     if (/[ \t]$/.test(curClean)) return false;
@@ -102,10 +153,13 @@
     if (!/[A-Za-z0-9_.-]$/.test(lastTok)) return false;
     if (/(?:^|>)\/dev\/(?:null|zero|stdout|stderr|fd\/\d+)$/i.test(lastTok)) return false;
     if (/(?:^[A-Za-z]:\\|^\.\.?\\|^\\\\|\\)/.test(lastTok)) {
+      if (curClean.length < 68) return false;
       return /^\\[A-Za-z0-9_.-]+(?:\\[A-Za-z0-9_.-]+)*(?:\s+.*)?$/.test(nextClean);
     }
     if (/(?:^\/|^\.\.?\/|^~\/|^https?:\/\/)/.test(lastTok)) {
+      if (curClean.length < 68) return false;
       if (/^\/[^\s:]+:\d+:|^\/(?:bin|usr|sbin|lib)\/\S+:\s/i.test(nextClean)) return false;
+      if (/^\/(?:usr\/)?lib(?:32|64|x32)?\//i.test(nextClean)) return false;
       return /^\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*(?:\s+.*)?$/.test(nextClean);
     }
     return false;
@@ -122,7 +176,7 @@
     for (var i = 0; i < rawLines.length; i++) {
       var ln = rawLines[i];
       var pc = _promptCmd(ln);
-      while (pc && i + 1 < rawLines.length && _isWrappedPathContinuation(pc, ln, rawLines[i + 1])) {
+      while (pc && i + 1 < rawLines.length && _isWrappedPathContinuation(pc, ln, rawLines[i + 1], rawLines, i + 1)) {
         ln = _joinWrappedLine(ln, rawLines[i + 1]);
         i++;
         pc = _promptCmd(ln);
@@ -132,13 +186,102 @@
     return out;
   }
 
+  // Unwrap FreeRDP / Windows conhost.exe clipboard captures where console rows were padded to fixed
+  // column widths (e.g. 120 or 80 columns) with spaces instead of line breaks.
+  function _unwrapSpacePaddedConsoleLine(line) {
+    if (!line || line.length < 240 || line.indexOf('            ') < 0) return line;
+    if (/^\s*[<[{]/.test(line)) return line;
+    var candidates = [120, 80, 100, 132, 160];
+    var bestCols = 0, bestScore = -1e9;
+    var hasConsoleCue = /^(?:PS\s+)?[A-Za-z]:\\[^>\r\n]{0,100}>|Windows IP Configuration|IPv4 Address|(?:---|===)\s*[A-Za-z]:\\|\bHost Name\s*\.\s*\.|\bOS Name:/i.test(line);
+    for (var ci = 0; ci < candidates.length; ci++) {
+      var cols = candidates[ci];
+      if (line.length <= cols * 2) continue;
+      var totalRows = Math.ceil(line.length / cols);
+      var fullRows = totalRows - 1;
+      var paddedRows = 0, blankRows = 0, wrappedRows = 0, misalignedRows = 0;
+      for (var r = 0; r < fullRows; r++) {
+        var chunk = line.slice(r * cols, (r + 1) * cols);
+        var trimR = chunk.replace(/ +$/, '');
+        var trail = cols - trimR.length;
+        var lead = chunk.length - chunk.replace(/^ +/, '').length;
+        if (trimR.length === 0) {
+          blankRows++;
+        } else if (lead >= 8) {
+          misalignedRows++;
+        } else if (trail >= 8) {
+          paddedRows++;
+        } else if (trail === 0) {
+          wrappedRows++;
+        }
+      }
+      var lastChunk = line.slice(fullRows * cols);
+      var lastLead = lastChunk.length - lastChunk.replace(/^ +/, '').length;
+      if (lastChunk.trim().length > 0 && lastLead >= 8) misalignedRows++;
+      var minPadded = (fullRows === 2 && hasConsoleCue) ? 2 : (hasConsoleCue ? 3 : 4);
+      if (paddedRows < minPadded) continue;
+      if (misalignedRows > Math.floor(paddedRows / 5)) continue;
+      if ((paddedRows + blankRows + wrappedRows) / fullRows < 0.85) continue;
+      if ((paddedRows + blankRows) / fullRows < 0.5) continue;
+      var score = ((paddedRows * 3 + blankRows) / fullRows) - (misalignedRows * 2);
+      if (score > bestScore) {
+        bestScore = score;
+        bestCols = cols;
+      }
+    }
+    if (!bestCols) return line;
+    var nRows = Math.ceil(line.length / bestCols);
+    var outRows = [], acc = '';
+    for (var ri = 0; ri < nRows; ri++) {
+      var sl = line.slice(ri * bestCols, (ri + 1) * bestCols);
+      var isLast = (ri === nRows - 1);
+      var tr = sl.replace(/ +$/, '');
+      var trailS = sl.length - tr.length;
+      if (!isLast && sl.length === bestCols) {
+        if (tr.length === 0) {
+          if (acc) { outRows.push(acc); acc = ''; }
+          outRows.push('');
+          continue;
+        }
+        var candAcc = acc + sl;
+        var pc = _promptCmd(candAcc);
+        var hasOpenQuote = pc ? Boolean(_unclosedQuoteChar(pc)) : false;
+        if (trailS === 0 || (hasOpenQuote && trailS <= 2)) {
+          acc = candAcc;
+          continue;
+        }
+      }
+      outRows.push(acc + tr);
+      acc = '';
+    }
+    if (acc) outRows.push(acc.replace(/ +$/, ''));
+    return outRows.join('\n');
+  }
+
+  function _unwrapSpacePaddedConsole(text) {
+    if (!text || text.length < 240 || text.indexOf('            ') < 0) return text;
+    if (text.indexOf('\n') < 0) return _unwrapSpacePaddedConsoleLine(text);
+    var rawLines = text.split(/\r?\n/);
+    var changed = false;
+    for (var i = 0; i < rawLines.length; i++) {
+      if (rawLines[i].length >= 240 && rawLines[i].indexOf('            ') >= 0) {
+        var u = _unwrapSpacePaddedConsoleLine(rawLines[i]);
+        if (u !== rawLines[i]) {
+          rawLines[i] = u;
+          changed = true;
+        }
+      }
+    }
+    return changed ? rawLines.join('\n') : text;
+  }
+
   function _joinWrappedPromptLinesIndexed(rawLines) {
     var out = [];
     for (var i = 0; i < rawLines.length; i++) {
       var startIdx = i;
       var ln = rawLines[i];
       var pc = _promptCmd(ln);
-      while (pc && i + 1 < rawLines.length && _isWrappedPathContinuation(pc, ln, rawLines[i + 1])) {
+      while (pc && i + 1 < rawLines.length && _isWrappedPathContinuation(pc, ln, rawLines[i + 1], rawLines, i + 1)) {
         ln = _joinWrappedLine(ln, rawLines[i + 1]);
         i++;
         pc = _promptCmd(ln);
@@ -164,17 +307,40 @@
   }
 
   // Derive the command line from a full-terminal paste when the operator didn't type one.
-  var TOOL_HEAD = /^(?:(?:sudo|proxychains4?(?:\s+-q|\s+-f\s+\S+)*|time)\s+)*(nmap|rustscan|masscan|netexec|nxc|crackmapexec|cme|smbclient|smbmap|rpcclient|enum4linux[\w-]*|ldapsearch|kerbrute|impacket[\w.-]*|GetNPUsers[\w.]*|GetUserSPNs[\w.]*|secretsdump[\w.]*|evil-winrm|ffuf|feroxbuster|gobuster|wfuzz|dirsearch|nikto|whatweb|curl|wget|sqlmap|hydra|john|hashcat|responder|bloodhound[\w.-]*|sharphound[\w.-]*|bloodyad|dacledit|certipy[\w-]*|rubeus[\w.]*|pywhisker[\w.]*|sccmhunter[\w.]*|sharpsccm|wmiexec[\w.]*|psexec[\w.]*|smbexec[\w.]*|atexec[\w.]*|dcomexec[\w.]*|getst[\w.]*|gettgt[\w.]*|lookupsid[\w.]*|addcomputer[\w.]*|gpp-decrypt|getnpusers[\w.]*|getuserspns[\w.]*|dig|host|snmpwalk|ssh|ftp|mssqlclient[\w.-]*|mysql|psql|meterpreter)\b/i;
+  var TOOL_HEAD = /^(?:(?:sudo|proxychains4?(?:\s+-q|\s+-f\s+\S+)*|time|rlwrap(?:\s+-\S+)*)\s+)*(nmap|rustscan|masscan|netexec|nxc|crackmapexec|cme|smbclient|smbmap|rpcclient|enum4linux[\w-]*|ldapsearch|kerbrute|impacket[\w.-]*|GetNPUsers[\w.]*|GetUserSPNs[\w.]*|secretsdump[\w.]*|evil-winrm|ffuf|feroxbuster|gobuster|wfuzz|dirsearch|nikto|whatweb|curl|wget|sqlmap|hydra|john|hashcat|responder|bloodhound[\w.-]*|sharphound[\w.-]*|bloodyad|dacledit|certipy[\w-]*|rubeus[\w.]*|pywhisker[\w.]*|sccmhunter[\w.]*|sharpsccm|wmiexec[\w.]*|psexec[\w.]*|smbexec[\w.]*|atexec[\w.]*|dcomexec[\w.]*|getst[\w.]*|gettgt[\w.]*|lookupsid[\w.]*|addcomputer[\w.]*|gpp-decrypt|getnpusers[\w.]*|getuserspns[\w.]*|dig|host|snmpwalk|ssh|ftp|mssqlclient[\w.-]*|mysql|psql|meterpreter|penelope|nc|ncat|netcat|pwncat(?:-cs)?|socat|msfconsole|powershell|pwsh|cmd)\b/i;
   function _normPromptCmd(s) {
     return String(s || '').trim().replace(/\s+/g, ' ');
+  }
+  function _consumeMultilineQuotedCommand(cmd, items, curIdx, getLine) {
+    if (!cmd || !_unclosedQuoteChar(cmd)) return { cmd: cmd, endIdx: curIdx };
+    var acc = cmd;
+    var limit = Math.min(items.length, curIdx + 400);
+    for (var j = curIdx + 1; j < limit; j++) {
+      var nextRaw = getLine(items[j]);
+      var nextClean = _stripAnsi(nextRaw);
+      if (/^\s*[┌╭]──/.test(nextClean) || /^\s*[└╰]─\s*[#$%>]/.test(nextClean) || _promptCmd(nextRaw) || _EMPTY_TARGET_OR_REPL_PROMPT_RE.test(nextClean)) {
+        break;
+      }
+      var bodyLine = nextClean.replace(/^(?:dquote|quote|cmdsubst|heredoc)>\s?/, '');
+      acc += '\n' + bodyLine;
+      if (!_unclosedQuoteChar(acc)) {
+        return { cmd: acc, endIdx: j };
+      }
+    }
+    return { cmd: cmd, endIdx: curIdx };
   }
   function _extractPrompts(text) {
     var indexed = _joinWrappedPromptLinesIndexed(String(text || '').split(/\r?\n/)), out = [];
     for (var i = 0; i < indexed.length && i < 600; i++) {
       var raw = _stripAnsi(indexed[i].text), t = raw.trim(), found = '';
-      var pc = _promptCmd(raw);
+      var startLineIdx = indexed[i].lineIdx;
+      var nmInit = /^\s*#\s*Nmap\s+[\d.]+\s+scan\s+initiated\b.*?\bas:\s*(\S.*)$/i.exec(raw);
+      if (nmInit) {
+        found = nmInit[1].trim().replace(/^\/[^\s]*\/nmap\b/i, 'nmap').replace(/\s+--privileged\b/g, '');
+      }
+      var pc = !found ? _promptCmd(raw) : '';
       if (pc) found = pc;
-      if (!found) {
+      if (!found && !/^\s*#\s*Nmap\s+[\d.]+\s+scan\s+/i.test(raw)) {
         var pm = raw.replace(/^.*?[$#]\s+/, '').trim();
         if (pm !== t && TOOL_HEAD.test(pm)) found = pm;
       }
@@ -182,7 +348,12 @@
         var ps = raw.replace(/^\s*PS[^>]*>\s+/i, '').trim();
         if (ps !== t && TOOL_HEAD.test(ps)) found = ps;
       }
-      if (found) out.push({ cmd: found, lineIdx: indexed[i].lineIdx });
+      if (found) {
+        var mq = _consumeMultilineQuotedCommand(found, indexed, i, function (it) { return it.text; });
+        found = mq.cmd;
+        i = mq.endIdx;
+        out.push({ cmd: found, lineIdx: startLineIdx });
+      }
     }
     return out;
   }
@@ -195,7 +366,11 @@
     if (preferredCmd) {
       var normPref = _normPromptCmd(preferredCmd);
       for (var i = prompts.length - 1; i >= 0; i--) {
-        if (_normPromptCmd(prompts[i].cmd) === normPref) return prompts[i].cmd;
+        var normP = _normPromptCmd(prompts[i].cmd);
+        if (normP === normPref) return prompts[i].cmd;
+        if (preferredCmd.indexOf('\n') >= 0 && normP.length >= 24 && normPref.indexOf(normP + ' ') === 0) {
+          return preferredCmd;
+        }
       }
     }
     return prompts[prompts.length - 1].cmd;
@@ -259,7 +434,8 @@
     + 'lookupnames mssqlclient mysql psql meterpreter cmd type cat powershell pwsh find findstr grep '
     + 'xfreerdp xfreerdp3 rdesktop chisel ligolo-ng ligolo-proxy ligolo-agent agent '
     + 'mimikatz printspoofer printspoofer64 godpotato sweetpotato juicypotato sharpup seatbelt certify '
-    + 'powerview powerup lazagne plink pscp procdump nanodump diskshadow').split(' ').forEach(function (t) { TOOL_HINTS[t] = 1; });
+    + 'powerview powerup lazagne plink pscp procdump nanodump diskshadow '
+    + 'nc ncat netcat rlwrap pwncat pwncat-cs socat msfconsole').split(' ').forEach(function (t) { TOOL_HINTS[t] = 1; });
   var _CAPTION_CLI_EXTRA = {};
   ('python python2 python3 perl ruby php node java gcc g++ make go cargo dotnet mono wine bash sh zsh '
     + 'gpupdate runas icacls sc reg schtasks wmic tasklist quser qwinsta klist certreq wevtutil '
@@ -331,12 +507,18 @@
     for (var i = 0; i < lines.length && i < 600 && hits.length < 12; i++) {
       var raw = _stripAnsi(lines[i]), line = raw.trim();
       if (!line) continue;
+      var nmHdr = /^\s*#\s*Nmap\s+[\d.]+\s+scan\s+initiated\b.*?\bas:\s*(\S.*)$/i.exec(raw);
+      if (nmHdr) {
+        var nmCmd = nmHdr[1].trim().replace(/^\/[^\s]*\/nmap\b/i, 'nmap').replace(/\s+--privileged\b/g, '');
+        if (nmCmd && !seen[nmCmd]) { seen[nmCmd] = 1; hits.push(nmCmd); }
+        continue;
+      }
       var pc = _promptCmd(raw);
       var m = !pc && PROMPT_SIGIL_RE.exec(raw), cand = '';
       if (pc) { cand = pc; }
       else if (m) {
         var sigBody = m[1].trim();
-        if (!(raw.trim().charAt(0) === '#' && _isPlainEnglishCaptionLine(sigBody))) cand = sigBody;
+        if (!(raw.trim().charAt(0) === '#' && (_isPlainEnglishCaptionLine(sigBody) || /^Nmap\s+[\d.]+\s+scan\s+/i.test(sigBody)))) cand = sigBody;
       }
       else if (!isMultiSectionEnumBody
           && !/\$(?:URL|LFILE|RFILE|LHOST|RHOST|PORT|LPORT|RPORT|TF|IP)\b|\$\{[A-Za-z_][A-Za-z0-9_]*\}|<\s*(?:target|url|ip|host|port|lhost|rhost)\s*>|-~>|https?:\/\/gtfobins\.github\.io/i.test(line)) {
@@ -365,14 +547,30 @@
     // bloodyAD `get writable` dump - a distinguishedName block followed by a bare WRITE/CREATE_CHILD attr.
     // Recovering it lets the coach mark the get-writable enumeration ran once you attach its 50k-line file.
     [/distinguishedName:[\s\S]{0,4000}?\n[A-Za-z][\w-]*:[ \t]*(?:WRITE|CREATE_CHILD)[ \t]*(?:\r?\n|$)/i, 'bloodyad get writable'],
-    [/(?:-~>\s*https?:\/\/gtfobins\.github\.io\/gtfobins\/|\[(?:~|#)\]\s*(?:(?:Default|Custom)\s+)?(?:SUID\s+Binaries|SUIDs)\b|\bSUID3NUM\b|\bSuidEnum\b|Available information:[\s\S]{0,320}?Kernel version:\s*[2-6]\.\d|^\s*\[!\]\s*[a-z]{3}\d{3}\s+Can we\b)/im, 'linpeas'],
+    [/(?:-~>\s*https?:\/\/gtfobins\.github\.io\/gtfobins\/|\[(?:~|#)\]\s*(?:(?:Default|Custom)\s+)?(?:SUID\s+Binaries|SUIDs)\b|\bSUID3NUM\b|\bSuidEnum\b|Available information:[\s\S]{0,320}?Kernel version:\s*[2-6]\.\d|^\s*\[!\]\s*[a-z]{3}\d{3}\s+Can we\b|Linux Privilege Escalation Awesome Script|\bLinPEAS(?:-ng)?\b)/im, 'linpeas'],
+    [/(?:\bWinPEAS(?:-ng)?\b|ADVISORY:\s*winpeas\b|\[\+\]\s*WinPEAS\b|Windows local PE Checklist|\bWindows Privilege Escalation Awesome Script\b)/im, 'winpeas'],
+    [/(?:\[INFO\]\s*(?:Writing output to file:\s*\S+_bloodhound\.zip|Found ADWS|Done in \d+m\s*\d+s)|Using\s+BloodHound|SharpHound\s+v?\d)/im, 'bloodhound'],
+    [/(?:Starting enum4linux(?:-ng)?|ENUM4LINUX\s*-\s*next generation)/im, 'enum4linux'],
     [/Info:\s*Uploading\s+.+?\s+to\s+.+?(?:\r?\n|$)|Info:\s*Upload successful!/i, 'evil-winrm upload'],
+    [/\[New Reverse Shell\]\s*(?:->|=>|[\u2192\u21e8\u2794\u279c\u27a1])|got reverse shell from|\.penelope\/sessions\//i, 'penelope'],
+    [/connect to \[[^\]]+\] from [^\r\n]*?\[\d{1,3}(?:\.\d{1,3}){3}\]|(?:Ncat:\s*)?Connection (?:received )?(?:from|on)\s+\[?\d{1,3}(?:\.\d{1,3}){3}\]?|(?:\[\+\]|\[\*\]|\[\d{2}:\d{2}:\d{2}\])\s*(?:received|got|accepted)\s+connection\s+from\s+\S+|\b\d{1,3}(?:\.\d{1,3}){3}:\d+:\s*registered new host w\/\s*db\b|\bsocat\[\d+\][^\r\n]*\baccepting connection from|\b(?:ba|da|z|k|a)?sh:\s*(?:\d+:\s*)?(?:cannot set terminal process group|no job control in this shell|can't access tty;\s*job control turned off)\b/i, 'nc -lvnp'],
   ];
   function contentSignatures(text) {
-    var body = _stripProxychains(text), out = [];
+    var body = _stripAnsi(_stripProxychains(text)), out = [], seenSig = {};
+    function pushSig(tok) {
+      if (tok && !seenSig[tok]) { seenSig[tok] = 1; out.push(tok); }
+    }
     for (var i = 0; i < CONTENT_SIGNATURES.length; i++) {
       var m = CONTENT_SIGNATURES[i][0].exec(body);
-      if (m) { var tok = CONTENT_SIGNATURES[i][1]; out.push(typeof tok === 'function' ? tok(m) : tok); }
+      if (m) {
+        var tok = CONTENT_SIGNATURES[i][1];
+        pushSig(typeof tok === 'function' ? tok(m) : tok);
+      }
+    }
+    var nxcRe = /^(SMB|LDAP|WINRM(?:-SSL)?|MSSQL|RDP|SSH|FTP|WMI)\s+\d{1,3}(?:\.\d{1,3}){3}\s+\d+\s+\S+\s+\[[-*+]\]/gim, nm;
+    while ((nm = nxcRe.exec(body)) !== null) {
+      var svc = nm[1].toLowerCase().replace(/-ssl$/, '');
+      pushSig('nxc ' + svc);
     }
     return out.join('  ');
   }
@@ -404,7 +602,7 @@
         return doMatch[1].split(/[\\/]/).pop().toLowerCase().replace(/;+$/, '').replace(/\.(py|exe|ps1)$/, '');
       }
     }
-    if (first === 'sudo' || first === 'proxychains' || first === 'proxychains4' || first === 'time') {
+    if (first === 'sudo' || first === 'proxychains' || first === 'proxychains4' || first === 'time' || first === 'rlwrap') {
       while (i < toks.length) {
         var w = toks[i].split(/[\\/]/).pop().toLowerCase().replace(/;+$/, '');
         if (w === 'sudo') {
@@ -422,6 +620,14 @@
             var pt = toks[i];
             if (pt === '-f') { i += 2; continue; }
             if (/^--?[a-zA-Z]/.test(pt)) { i++; continue; }
+            break;
+          }
+        } else if (w === 'rlwrap') {
+          i++;
+          while (i < toks.length) {
+            var rt = toks[i];
+            if (rt === '-f' || rt === '-H' || rt === '-D' || rt === '-b' || rt === '-p' || rt === '-s' || rt === '-t') { i += 2; continue; }
+            if (/^--?[a-zA-Z]/.test(rt)) { i++; continue; }
             break;
           }
         } else if (w === 'time') {
@@ -449,15 +655,105 @@
   // Markers that mean the command did NOT complete cleanly (a usage/error/auth/network failure), so an
   // empty result is "it broke", not "it ran and found nothing" - obol must not retire the move on these.
   // Kept specific so a benign "Container not found" / "No results found" is NOT read as an error.
-  var ERR_MARKERS = /\busage:|\btraceback\b|command not found|no such file|unrecognized option|invalid option|\bmissing option\b|permission denied|access is denied|status_access_denied|status_logon_failure|nt_status_[a-z0-9_]+|error enumerating|ldaperr:|operationserror|successful bind must be completed|\bunauthorized\b|logon failure|connection refused|could not connect|connection reset|name or service not known|\berror:/i;
+  var ERR_MARKERS = /\busage:|\btraceback\b|command not found|event not found|no such file|unrecognized option|invalid option|\bmissing option\b|permission denied|access is denied|status_access_denied|status_logon_failure|nt_status_[a-z0-9_]+|error enumerating|ldaperr:|operationserror|successful bind must be completed|\bunauthorized\b|logon failure|connection refused|could not connect|connection reset|name or service not known|\berror:/i;
   function looksLikeError(text) {
     var cleaned = String(text || '').replace(/^\s*(?:#+|\/\/+|\/\*+|\*+)[^\r\n]*?\busage:[^\r\n]*$/gim, '');
     return ERR_MARKERS.test(cleaned);
   }
 
+  var _NXC_VALIDATE_MOD_RE = /\s-(?:M|x|X)\s|\s--(?:ntds|sam|lsa|shares|users|groups|rid-brute|bloodhound|spider_plus|laps|gmsa|kerberoasting|asreproast)\b/i;
+  function _isNxcValidateCmd(cmd, minHits) {
+    var c = String(cmd || '').trim();
+    var nxcHits = c.match(/\b(?:nxc|netexec|crackmapexec|cme)\s+(?:smb|winrm|mssql|ldap|ldaps|rdp|ssh|ftp|wmi)\b/gi) || [];
+    return nxcHits.length >= (minHits || 1) && !_NXC_VALIDATE_MOD_RE.test(c);
+  }
+  function _isSingleNxcValidateCmd(cmd) { return _isNxcValidateCmd(cmd, 1); }
+  function _isBatchValidateCmd(cmd) { return _isNxcValidateCmd(cmd, 2); }
+  function _batchContainsSegment(batchCmd, segCmd) {
+    var bc = String(batchCmd || '');
+    var sc = _normPromptCmd(segCmd);
+    if (!bc || !sc) return false;
+    var segs = /[;\n]|&&/.test(bc) ? bc.split(/\s*(?:;|&&|\r?\n)\s*/).filter(Boolean) : [bc];
+    var looseSeg = _normCmdLoose(segCmd);
+    return segs.some(function (sg) {
+      return _normPromptCmd(sg) === sc || (looseSeg.length >= 12 && _normCmdLoose(sg) === looseSeg);
+    });
+  }
+  function _extractCommandBatchMeta(command, fallbackTarget) {
+    var cmd = String(command || '');
+    var targets = [], services = [], principals = [];
+    var seenT = {}, seenS = {}, seenP = {};
+    function addT(ip) { if (ip && !seenT[ip]) { seenT[ip] = 1; targets.push(ip); } }
+    function addS(svc) { var sl = String(svc || '').toLowerCase().replace(/-ssl$/, ''); if (sl && !seenS[sl]) { seenS[sl] = 1; services.push(sl); } }
+    function addP(pr) {
+      var clean = principalName(pr);
+      if (!clean) return;
+      if (!seenP[clean]) { seenP[clean] = 1; principals.push(clean); }
+      var bare = clean.split(/[\\/@]/).pop();
+      if (bare && !seenP[bare]) { seenP[bare] = 1; principals.push(bare); }
+    }
+    if (fallbackTarget) addT(String(fallbackTarget));
+    var ipRe = /\b(\d{1,3}(?:\.\d{1,3}){3})\b/g, im;
+    while ((im = ipRe.exec(cmd)) !== null) addT(im[1]);
+    var segs = /[;\n]|&&/.test(cmd) ? cmd.split(/\s*(?:;|&&|\r?\n)\s*/).filter(Boolean) : (cmd ? [cmd] : []);
+    segs.forEach(function (seg) {
+      var svc = OBOL.context && OBOL.context.serviceOf ? OBOL.context.serviceOf(seg) : '';
+      if (svc) addS(svc);
+      var cc = credFromCommand(seg);
+      if (cc && cc.user) {
+        addP(cc.user);
+        if (cc.domain) addP(cc.domain + '\\' + cc.user);
+      }
+    });
+    return {
+      targets: targets,
+      services: services,
+      principals: principals,
+      isBatch: targets.length > 1 || services.length > 1 || principals.length > 1 || _isBatchValidateCmd(cmd)
+    };
+  }
+  function _allOutputIdentities(text) {
+    var clean = _stripProxychains(text);
+    var targets = [], services = [], principals = [];
+    var seenT = {}, seenS = {}, seenP = {};
+    var re = /^\s*(SMB|LDAP|LDAPS|WINRM(?:-SSL)?|SSH|RDP|FTP|MSSQL|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+\S+\s+\[[+-]\]\s+([^\r\n]+)/gim, m;
+    while ((m = re.exec(clean)) !== null) {
+      var svc = m[1].toLowerCase().replace(/-ssl$/, '');
+      if (svc === 'ldaps') svc = 'ldap';
+      if (!seenS[svc]) { seenS[svc] = 1; services.push(svc); }
+      if (!seenT[m[2]]) { seenT[m[2]] = 1; targets.push(m[2]); }
+      var auth = /^([^\s:]+)(?::|\s)/.exec(m[3]);
+      if (auth && auth[1]) {
+        var pn = principalName(auth[1]);
+        var bare = pn.split(/[\\/@]/).pop();
+        if (pn && !seenP[pn]) { seenP[pn] = 1; principals.push(pn); }
+        if (bare && !seenP[bare]) { seenP[bare] = 1; principals.push(bare); }
+      }
+    }
+    return { targets: targets, services: services, principals: principals };
+  }
+  function _isBoundStepCompat(fallbackCmd, fallbackActId, text) {
+    if (!fallbackCmd) return false;
+    var out = _stripAnsi(_stripProxychains(text || '')).trim();
+    if (!out) return false;
+    var sniffed = sniffCommand(out);
+    if (sniffed && extractTool(sniffed) && extractTool(fallbackCmd) && extractTool(sniffed) !== extractTool(fallbackCmd)) return false;
+    var sigs = contentSignatures(out);
+    if (fallbackActId === 'validate-credential' && /\b(?:nxc|netexec|crackmapexec|cme)\b/i.test(fallbackCmd)) {
+      if (/\b(?:nmap scan|secretsdump|getuserspns|getnpusers|sccmhunter|bloodyad|linpeas)\b/i.test(sigs)) return false;
+      return true;
+    }
+    if (sigs && extractTool(fallbackCmd)) {
+      var ft = extractTool(fallbackCmd);
+      if (sigs.indexOf(ft) < 0 && sigs.indexOf('nxc ') < 0) return false;
+    }
+    return true;
+  }
+
   function outputIdentity(text) {
     var clean = _stripProxychains(text);
-    var m = /^\s*(SMB|LDAP|WINRM|SSH|RDP|FTP|MSSQL|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+\S+\s+\[[+-]\]\s+([^\r\n]+)/im.exec(clean);
+    var m = /^\s*(SMB|LDAP|WINRM|SSH|RDP|FTP|MSSQL|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+\S+\s+\[\+\]\s+([^\r\n]+)/im.exec(clean)
+      || /^\s*(SMB|LDAP|WINRM|SSH|RDP|FTP|MSSQL|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+\S+\s+\[[+-]\]\s+([^\r\n]+)/im.exec(clean);
     if (!m) return null;
     var auth = /^([^\s:]+):/.exec(m[3]);
     if (!auth) return { target: m[2], service: m[1].toLowerCase(), principal: '' };
@@ -479,6 +775,41 @@
     }
     return fallback || 'remote';
   }
+  var _STRICT_ENUM_SIG_MATCHERS = [
+    { token: 'linpeas', actionId: 'linux-enum', test: function (cmd, actId) { return actId === 'linux-enum' || /\blinpeas\b/i.test(cmd); } },
+    { token: 'winpeas', actionId: 'windows-enum', test: function (cmd, actId) { return actId === 'windows-enum' || /\bwinpeas\b/i.test(cmd); } },
+    { token: 'nmap scan', actionId: '', test: function (cmd, actId) { return /^nmap-/i.test(actId) || /\bnmap\b/i.test(cmd); } },
+    { token: 'bloodhound', actionId: 'bloodhound-collect', test: function (cmd, actId) { return actId === 'bloodhound-collect' || /\b(?:bloodhound|sharphound)\b/i.test(cmd); } },
+    { token: 'enum4linux', actionId: 'recon-smb', test: function (cmd, actId) { return actId === 'recon-smb' || /\benum4linux\b/i.test(cmd); } },
+    { token: 'secretsdump', actionId: 'dump-secrets', test: function (cmd, actId) { return actId === 'dump-secrets' || actId === 'dcsync' || /\bsecretsdump\b/i.test(cmd); } },
+    { token: 'getuserspns', actionId: 'kerberoast', test: function (cmd, actId) { return actId === 'kerberoast' || /\bgetuserspns\b/i.test(cmd); } },
+    { token: 'getnpusers', actionId: 'asrep-roast', test: function (cmd, actId) { return actId === 'asrep-roast' || /\bgetnpusers\b/i.test(cmd); } },
+    { token: 'sccmhunter', actionId: '', test: function (cmd, actId) { return /^sccm-/.test(actId) || /\bsccmhunter\b/i.test(cmd); } },
+    { token: 'bloodyad get writable', actionId: 'bloodyad-acl', test: function (cmd, actId) { return actId === 'bloodyad-acl' || /\bbloodyad\b/i.test(cmd); } }
+  ];
+  function _isSignatureCompatibleWithCopy(signature, item) {
+    if (!signature || !item) return true;
+    var sigLower = String(signature).toLowerCase();
+    var itemCmd = String(item.command || '');
+    var itemAct = String(item.actionId || '');
+    for (var i = 0; i < _STRICT_ENUM_SIG_MATCHERS.length; i++) {
+      var rule = _STRICT_ENUM_SIG_MATCHERS[i];
+      if (sigLower.indexOf(rule.token) >= 0) {
+        return rule.test(itemCmd, itemAct);
+      }
+    }
+    return true;
+  }
+  function _enumActionForSignature(signature) {
+    if (!signature) return '';
+    var sigLower = String(signature).toLowerCase();
+    for (var i = 0; i < _STRICT_ENUM_SIG_MATCHERS.length; i++) {
+      var rule = _STRICT_ENUM_SIG_MATCHERS[i];
+      if (sigLower.indexOf(rule.token) >= 0 && rule.actionId) return rule.actionId;
+    }
+    return '';
+  }
+
   function sourceBinding(opts, eng) {
     opts = opts || {}; eng = eng || {};
     var text = String(opts.text || ''), params = eng.params || {}, explicit = String(opts.command || '').trim();
@@ -488,17 +819,50 @@
       derived = deriveCommand(String(opts.promptLine), '');
     }
     var revealed = sniffCommand(text), signature = contentSignatures(text);
-    var observed = outputIdentity(text), known = (eng.targets || []).map(function (t) { return t.ip || t.id; }).filter(Boolean);
+    var observed = outputIdentity(text), observedAll = _allOutputIdentities(text), known = (eng.targets || []).map(function (t) { return t.ip || t.id; }).filter(Boolean);
     var observedTarget = detectTarget('', text, { known: known, lhost: params.lhost || '' });
     var observedService = observed && observed.service || (OBOL.context && OBOL.context.serviceOf ? OBOL.context.serviceOf(signature) : '');
     var scopeTarget = /^host:/.test(opts.scope || '') ? opts.scope.slice(5) : '';
+    var promptProbeText = opts.promptLine ? (opts.promptLine + '\n' + text) : text;
+    var promptMeta = (OBOL.inference && OBOL.inference.extractPromptTelemetry)
+      ? OBOL.inference.extractPromptTelemetry(promptProbeText, { target: scopeTarget || params.target || '', context: { params: params } })
+      : null;
+    var selfHostTarget = _detectSelfHostTarget(derived || explicit, text, opts.promptLine || '', promptMeta, eng, { known: known, lhost: params.lhost || '' });
     var last = !derived && !explicit && !revealed && !opts.actionId ? getLastCopied() : null;
     function isCopyCompatible(item) {
       if (!item) return false;
-      if (observedTarget && item.target && observedTarget !== item.target) return false;
-      if (scopeTarget && item.target && scopeTarget !== item.target && !opts.fromSession) return false;
-      if (observedService && (!item.context || !item.context.service || observedService !== item.context.service)) return false;
-      if (observed && observed.principal && item.context && item.context.principal && principalName(observed.principal) !== principalName(item.context.principal)) return false;
+      if (!_isSignatureCompatibleWithCopy(signature, item)) return false;
+      var meta = _extractCommandBatchMeta(item.command, item.target);
+      var itemTargets = (Array.isArray(item.targets) && item.targets.length) ? item.targets : meta.targets;
+      var itemServices = (Array.isArray(item.services) && item.services.length) ? item.services : meta.services;
+      var itemPrincipals = (Array.isArray(item.principals) && item.principals.length) ? item.principals : meta.principals;
+      var hasTargetMatch = function (tIp) {
+        if (!tIp) return true;
+        if (itemTargets.length) return itemTargets.indexOf(tIp) >= 0;
+        return !item.target || tIp === item.target;
+      };
+      if (observedTarget && !hasTargetMatch(observedTarget)) return false;
+      if (selfHostTarget && !hasTargetMatch(selfHostTarget)) return false;
+      if (scopeTarget && !opts.fromSession && !hasTargetMatch(scopeTarget)) return false;
+      var obsSvcs = observedAll.services.length ? observedAll.services : (observedService ? [observedService] : []);
+      if (obsSvcs.length) {
+        var ctxSvc = item.context && item.context.service ? String(item.context.service).toLowerCase() : '';
+        var allSvcOk = obsSvcs.every(function (os) {
+          return itemServices.length ? (itemServices.indexOf(os) >= 0) : (ctxSvc && os === ctxSvc);
+        });
+        if (!allSvcOk) return false;
+      }
+      var obsPrins = observedAll.principals.length ? observedAll.principals : (observed && observed.principal ? [principalName(observed.principal)] : []);
+      if (obsPrins.length) {
+        var ctxPrin = item.context && item.context.principal ? principalName(item.context.principal) : '';
+        var ctxBare = ctxPrin ? ctxPrin.split(/[\\/@]/).pop() : '';
+        var anyPrinMatch = obsPrins.some(function (op) {
+          var ob = op.split(/[\\/@]/).pop();
+          if (itemPrincipals.length) return itemPrincipals.indexOf(op) >= 0 || itemPrincipals.indexOf(ob) >= 0;
+          return !ctxPrin || op === ctxPrin || (ctxBare && ob === ctxBare);
+        });
+        if (!anyPrinMatch && (itemPrincipals.length || ctxPrin)) return false;
+      }
       return true;
     }
     if (last && !isCopyCompatible(last)) last = null;
@@ -509,21 +873,28 @@
       var copyTool = extractTool(matchedCopy.command);
       var pasteSvc = observedService || (OBOL.context && OBOL.context.serviceOf ? OBOL.context.serviceOf(derived || explicit) : '');
       var copySvc = (matchedCopy.context && matchedCopy.context.service) || (OBOL.context && OBOL.context.serviceOf ? OBOL.context.serviceOf(matchedCopy.command) : '');
-      if (pasteSvc && copySvc && pasteSvc !== copySvc) matchedCopy = null;
+      var copySvcs = (Array.isArray(matchedCopy.services) && matchedCopy.services.length) ? matchedCopy.services : (copySvc ? [copySvc] : []);
+      if (pasteSvc && copySvcs.length && copySvcs.indexOf(pasteSvc) < 0) matchedCopy = null;
       else if (pasteTool && copyTool && pasteTool !== copyTool) matchedCopy = null;
     }
     var command = derived || explicit || (last && last.command) || (!derived && !explicit && matchedCopy && matchedCopy.command) || '';
-    var promptProbeText = opts.promptLine ? (opts.promptLine + '\n' + text) : text;
-    var promptMeta = (OBOL.inference && OBOL.inference.extractPromptTelemetry)
-      ? OBOL.inference.extractPromptTelemetry(promptProbeText, { target: scopeTarget || params.target || '', context: { params: params } })
-      : null;
+    if (!selfHostTarget && command && command !== (derived || explicit)) {
+      selfHostTarget = _detectSelfHostTarget(command, text, opts.promptLine || '', promptMeta, eng, { known: known, lhost: params.lhost || '' });
+    }
     var isLocalTargetPrompt = !!(promptMeta && promptMeta.locus === 'local' && !/\b(?:ssh|evil-winrm|wmiexec|psexec|smbexec|atexec|dcomexec|xfreerdp|rdesktop)\b/i.test(command));
+    var exactCopy = command ? _matchCopiedCommand(command, {
+      selfHostTarget: selfHostTarget,
+      scopeTarget: scopeTarget,
+      observedTarget: observedTarget,
+      fromSession: !!opts.fromSession
+    }) : null;
+    if (exactCopy) matchedCopy = exactCopy;
     var target = opts.forceTarget
       ? (scopeTarget || (typeof opts.forceTarget === 'string' ? opts.forceTarget : params.target || ''))
       : isLocalTargetPrompt
-        ? (scopeTarget || params.target || observedTarget || detectTarget(command, text, { known: known, lhost: params.lhost || '' }) || '')
-        : (observedTarget || (last && last.target) || scopeTarget
-          || detectTarget(command, text, { known: known, lhost: params.lhost || '' }) || params.target || '');
+        ? (scopeTarget || selfHostTarget || (exactCopy && exactCopy.target) || params.target || observedTarget || detectTarget(command, text, { known: known, lhost: params.lhost || '' }) || '')
+        : (observedTarget || selfHostTarget || (last && last.target) || scopeTarget
+          || detectTarget(command, text, { known: known, lhost: params.lhost || '' }) || (exactCopy && exactCopy.target) || params.target || '');
     var catalogMatch = (!opts.actionId && !(matchedCopy && matchedCopy.actionId) && command && OBOL.inference && OBOL.inference.matchCatalogMove)
       ? OBOL.inference.matchCatalogMove(command, null, { target: target }) : null;
     var attentionFrame = {
@@ -532,13 +903,16 @@
       matchedCatalogMove: catalogMatch,
       recentActivities: ((eng && eng.activities) || []).slice(0, 3)
     };
+    var sigFallbackAction = (!opts.actionId && !last && !matchedCopy && !derived && !explicit)
+      ? _enumActionForSignature(signature)
+      : '';
     return { command: command, derived: derived, last: last, observed: observed, target: target,
       service: observedService || (OBOL.context && OBOL.context.serviceOf ? OBOL.context.serviceOf(command) : ''),
-      actionId: opts.actionId || (last && last.actionId) || (matchedCopy && !derived && matchedCopy.actionId) || '',
+      actionId: opts.actionId || (last && last.actionId) || (exactCopy && exactCopy.actionId) || (matchedCopy && (!derived || matchedCopy.actionId === 'validate-credential') && matchedCopy.actionId) || sigFallbackAction || (_isBatchValidateCmd(command) ? 'validate-credential' : '') || '',
       attentionFrame: attentionFrame,
-      locus: opts.executionLocus || (last && last.locus) || executionLocus(command, opts.commandObj, opts.locus),
-      source: opts.forceTarget ? 'forced-target' : derived ? 'pasted-command' : explicit ? 'supplied-command' : last ? 'copied-command' : observedTarget || signature ? 'output' : 'selected-target',
-      conflicts: scopeTarget && observedTarget && scopeTarget !== observedTarget && !opts.forceTarget ? ['observed-host-differs-from-selected-target'] : [] };
+      locus: opts.executionLocus || (last && last.locus) || (exactCopy && exactCopy.locus) || (isLocalTargetPrompt ? 'onhost' : '') || executionLocus(command, opts.commandObj, opts.locus),
+      source: opts.forceTarget ? 'forced-target' : derived ? 'pasted-command' : explicit ? 'supplied-command' : last ? 'copied-command' : (observedTarget || selfHostTarget || signature) ? 'output' : 'selected-target',
+      conflicts: scopeTarget && (observedTarget || selfHostTarget) && scopeTarget !== (observedTarget || selfHostTarget) && !opts.forceTarget ? ['observed-host-differs-from-selected-target'] : [] };
   }
   function resolveInputContext(binding, opts, eng, params) {
     if (opts.context && (!binding.target || opts.context.target === binding.target)
@@ -650,11 +1024,22 @@
   // The operator's OWN machine is never a target: its LHOST (from the [tun0:...] stamp), any IP in a
   // listener/interface flag, loopback, and any address its interface dumps reveal (opts.self) are excluded.
   // Returns '' when nothing routable is found - the caller then leaves the command on the active target.
-  var _IPV4_G = /(?<![\d.\/A-Za-z])(?:\d{1,3}\.){3}\d{1,3}(?![\d.\/])/g;
+  var _IPV4_G = /(?<![\d.A-Za-z])(?:\d{1,3}\.){3}\d{1,3}(?![\d.]|\/(?:[0-9]|[12][0-9]|3[0-2])(?![0-9A-Za-z._-]))/g;
   var _LISTENER_FLAG = /^(?:-l|--lhost|-lh|lhost|--listener|--interface-ip|--local-ip|--lip|--lhost=.*)$/i;
   var _OUT_HOST_RE = [
     /Nmap scan report for (?:\S+ \()?(\d{1,3}(?:\.\d{1,3}){3})/i,   // nmap: "...report for host (10.0.0.5)"
+    /^(?:SMB|LDAP|WINRM|MSSQL|RDP|SSH|FTP|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+\S+\s+\[\+\]/im,  // nxc/cme positive hit first
     /^(?:SMB|LDAP|WINRM|MSSQL|RDP|SSH|FTP|WMI)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+\d+/im,  // nxc/cme banner
+    /^\[\+\]\s*WinRM\s+(\d{1,3}(?:\.\d{1,3}){3})\b/im,
+    /connect to \[[^\]]+\] from [^\r\n]*?\[(\d{1,3}(?:\.\d{1,3}){3})\]/i,
+    /(?:Ncat:\s*)?Connection (?:received )?(?:from|on)\s+\[?(\d{1,3}(?:\.\d{1,3}){3})\]?\b/i,
+    /\[New Reverse Shell\]\s*(?:->|=>|[\u2192\u21e8\u2794\u279c\u27a1])+\s*\S+\s+(\d{1,3}(?:\.\d{1,3}){3})\b/i,
+    /got reverse shell from\s+[A-Za-z0-9][\w.-]{0,63}~(\d{1,3}(?:\.\d{1,3}){3})\b/i,
+    /\.penelope\/sessions\/[^\s\/]*?[~-](\d{1,3}(?:\.\d{1,3}){3})-[A-Za-z0-9_]+/i,
+    /(?:\[\+\]|\[\*\]|\[\d{2}:\d{2}:\d{2}\])\s*(?:received|got|accepted)\s+connection\s+from\s+(\d{1,3}(?:\.\d{1,3}){3})\b/i,
+    /\b(\d{1,3}(?:\.\d{1,3}){3}):\d+:\s*registered new host w\/\s*db\b/i,
+    /\bsocat\[\d+\][^\r\n]*\baccepting connection from\s+(?:AF=\d+\s+)?(\d{1,3}(?:\.\d{1,3}){3})(?::\d+|\b)/i,
+    /\[\*\]\s*(?:Meterpreter|Command shell) session \d+ opened\s*\([^)\r\n]*->\s*(\d{1,3}(?:\.\d{1,3}){3}):\d+\)/i,
   ];
   var _PUBLIC_DNS_IPS = { '8.8.8.8': 1, '8.8.4.4': 1, '1.1.1.1': 1, '1.0.0.1': 1, '9.9.9.9': 1, '208.67.222.222': 1, '208.67.220.220': 1 };
   function _isRoutableIp(ip) {
@@ -679,6 +1064,15 @@
     if (/hostname\s+-I\b/i.test(command)) (out.match(_IPV4_G) || []).forEach(function (ip) { if (_isRoutableIp(ip)) ips[ip] = 1; });
     return Object.keys(ips);
   }
+  function _unwrapPenelopeSessionPath(s) {
+    var out = String(s || '');
+    for (var pass = 0; pass < 3; pass++) {
+      var next = out.replace(/(\.penelope\/sessions\/[^\s\r\n]+)\r?\n([A-Za-z0-9_~./()-]+)/g, '$1$2');
+      if (next === out) break;
+      out = next;
+    }
+    return out;
+  }
   function detectTarget(command, stdout, opts) {
     opts = opts || {};
     var known = opts.known || [], excl = {};
@@ -692,24 +1086,301 @@
     // prefer a command IP that is already a known engagement target (strongest signal it's a real host)
     for (var k = 0; k < cip.length; k++) { if (known.indexOf(cip[k]) >= 0) return cip[k]; }
     if (cip.length) return cip[0];
+    // Loopback port-forward attribution: if the command targets 127.0.0.1:<localPort> or localhost:<localPort>
+    // matching an active engagement port-forward, attribute directly to the owning remote host.
+    var fwdMatch = _matchLoopbackForward(cmd, stdout);
+    if (fwdMatch && fwdMatch.target) return fwdMatch.target;
     // no target in the command - trust only the host the tool explicitly names in its output
-    var out = _stripProxychains(stdout);
+    var out = _unwrapPenelopeSessionPath(_stripAnsi(_stripProxychains(stdout)));
     for (var r = 0; r < _OUT_HOST_RE.length; r++) { var m = _OUT_HOST_RE[r].exec(out); if (m && _isRoutableIp(m[1]) && !excl[m[1]]) return m[1]; }
     return '';
   }
+  function _matchLoopbackForward(command, stdout) {
+    if (!(OBOL.ports && typeof OBOL.ports.lookupForwardedTarget === 'function' && OBOL.store && typeof OBOL.store.active === 'function')) return null;
+    var eng = OBOL.store.active();
+    if (!eng || !eng.ports || !eng.ports.forwards) return null;
+    var cmd = String(command || ''), out = String(stdout || '');
+    var hasLoopback = /\b(?:127\.0\.0\.1|localhost)\b/i.test(cmd + '\n' + out);
+    if (!hasLoopback) return null;
+    var candPorts = [];
+    function addLp(p) { if (p && candPorts.indexOf(p) < 0) candPorts.push(p); }
+    var mUrl = /(?:127\.0\.0\.1|localhost):(\d{2,5})\b/gi, mu;
+    while ((mu = mUrl.exec(cmd + '\n' + out)) !== null) addLp(mu[1]);
+    var mNmapP = /(?:^|\s)-p\s*(\d{2,5})(?:\b|,)/g, mp;
+    if (/\b(?:127\.0\.0\.1|localhost)\b/i.test(cmd)) {
+      while ((mp = mNmapP.exec(cmd)) !== null) addLp(mp[1]);
+    }
+    var mPortRow = /^\s*(\d{2,5})\/tcp\s+open\b/gim, mr;
+    if (/Nmap scan report for (?:localhost\s*\()?127\.0\.0\.1\)?/i.test(out)) {
+      while ((mr = mPortRow.exec(out)) !== null) addLp(mr[1]);
+    }
+    for (var i = 0; i < candPorts.length; i++) {
+      var hit = OBOL.ports.lookupForwardedTarget(eng, candPorts[i]);
+      if (hit && hit.target) return hit;
+    }
+    return null;
+  }
   // Every address that belongs to the OPERATOR (never a target): the params LHOST, every [tun/tap/...:IP]
-  // prompt stamp across the captures, and every interface-dump address. Gathered once before routing.
-  function selfIps(texts, segs, paramLhost) {
-    var self = {};
+  // prompt stamp across the captures, and every Kali-side interface-dump address. Gathered once before routing.
+  function selfIps(texts, segs, paramLhost, known) {
+    var self = {}, knownSet = {};
+    (known || []).forEach(function (ip) { if (ip) knownSet[ip] = 1; });
     if (paramLhost) self[paramLhost] = 1;
     (texts || []).forEach(function (t) {
-      var s = String(t || ''), m; _LHOST_G.lastIndex = 0;
+      var s = _stripAnsi(String(t || '')), m; _LHOST_G.lastIndex = 0;
       while ((m = _LHOST_G.exec(s))) { if (m[1]) self[m[1]] = 1; }
+      var penListenRe = /Listening for reverse shells on \S+\s*(?:->|=>|[\u2192\u21e8\u2794\u279c\u27a1])+\s*([^\r\n]+)/gi, pm;
+      while ((pm = penListenRe.exec(s))) {
+        (pm[1].match(_IPV4_G) || []).forEach(function (ip) { if (_isRoutableIp(ip) && !knownSet[ip]) self[ip] = 1; });
+      }
     });
-    (segs || []).forEach(function (s) { selfIpsFromInterfaceDump(s.command, s.stdout).forEach(function (ip) { self[ip] = 1; }); });
+    (segs || []).forEach(function (s) {
+      if (s && s.promptLine && _TARGET_OR_REPL_PROMPT_HEAD_RE.test(_stripAnsi(s.promptLine))) return;
+      selfIpsFromInterfaceDump(s && s.command, s && s.stdout).forEach(function (ip) {
+        if (!knownSet[ip]) self[ip] = 1;
+      });
+    });
     return Object.keys(self);
   }
   var _LHOST_G = /\[(?:tun|tap|vpn|wg|eth|wlan)\d*[:\/ ]\s*(\d{1,3}(?:\.\d{1,3}){3})\]/gi;
+
+  var _GENERIC_HOST_LABELS = {
+    kali: 1, hacky: 1, parrot: 1, attacker: 1, localhost: 1, ubuntu: 1, debian: 1,
+    windows: 1, workgroup: 1, mshome: 1, oscp: 1, pwnbox: 1, offsec: 1, bt: 1, siunam: 1
+  };
+  var _OFFSEC_SLUG_OCTET_RE = /^lab-(?:[a-z0-9]+-)+(\d{1,3})-(?:ubuntu|debian|kali|centos|fedora|rhel|rocky|alma|almalinux|alpine|arch|suse|opensuse|freebsd|openbsd|win|windows)[a-z0-9._-]*-([a-z][a-z0-9_-]*?)(?:-\d+)+$/i;
+  var _WIN_IPV4_RE = /\bIPv4 Address[.\s]*:\s*(\d{1,3}(?:\.\d{1,3}){3})/gi;
+  var _WIN_LEGACY_IP_RE = /\bIP Address[.\s]*:\s*(\d{1,3}(?:\.\d{1,3}){3})/gi;
+  var _LINUX_OWN_INET_RE = /^\s*inet\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\/\d+|\s+(?:netmask|brd|broadcast|peer|scope)\b)/gm;
+
+  function _knownHostnameMap(eng) {
+    var map = {}, knownSet = {};
+    ((eng && eng.targets) || []).forEach(function (t) { if (t && t.ip) knownSet[t.ip] = 1; });
+    function record(rawName, ip) {
+      if (!rawName || !ip || !knownSet[ip]) return;
+      var full = String(rawName).trim().replace(/\.$/, '').toLowerCase();
+      if (!full || _GENERIC_HOST_LABELS[full]) return;
+      var keys = [full];
+      var shortName = full.split('.')[0];
+      if (shortName && shortName !== full && !_GENERIC_HOST_LABELS[shortName]) keys.push(shortName);
+      var offM = _OFFSEC_SLUG_OCTET_RE.exec(shortName);
+      if (offM && offM[2] && !_GENERIC_HOST_LABELS[offM[2].toLowerCase()]) keys.push(offM[2].toLowerCase());
+      keys.forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(map, k)) {
+          if (map[k] !== ip) map[k] = '';
+        } else {
+          map[k] = ip;
+        }
+      });
+    }
+    ((eng && eng.targets) || []).forEach(function (t) {
+      if (t && t.ip && t.hostname) record(t.hostname, t.ip);
+    });
+    if (OBOL.facts && OBOL.facts.factFromJson && OBOL.facts.ProofState) {
+      var SUP = OBOL.facts.ProofState.SUPPORTED;
+      ((eng && eng.facts) || []).forEach(function (raw) {
+        var f = raw && raw.kind ? raw : OBOL.facts.factFromJson(raw);
+        if (!f || f.state !== SUP) return;
+        if ((f.kind === 'host.hostname' || f.kind === 'host.fqdn') && String(f.scope).indexOf('host:') === 0) {
+          var ip = f.scope.slice(5), v = f.value || {};
+          record(v.fqdn || v.hostname || v.name || '', ip);
+          if (v.raw_hostname) record(v.raw_hostname, ip);
+        }
+      });
+    }
+    return map;
+  }
+
+  // Self-identifying telemetry from an on-host command's own interface/hostname output (never neighbor IPs
+  // from netstat, arp, /etc/hosts, DNS servers, or default gateways).
+  function _detectSelfHostTarget(command, stdout, promptLine, promptMeta, eng, opts) {
+    opts = opts || {};
+    var known = opts.known || [], excl = {};
+    if (opts.lhost) excl[opts.lhost] = 1;
+    (opts.self || []).forEach(function (ip) { if (ip) excl[ip] = 1; });
+    var out = _stripAnsi(String(stdout || ''));
+    var ownSet = {}, ownIps = [], m;
+    _WIN_IPV4_RE.lastIndex = 0;
+    while ((m = _WIN_IPV4_RE.exec(out))) {
+      if (_isRoutableIp(m[1]) && !excl[m[1]] && !ownSet[m[1]]) { ownSet[m[1]] = 1; ownIps.push(m[1]); }
+    }
+    if (!ownIps.length && /Windows IP Configuration|(?:Ethernet|Wireless LAN|PPP|Tunnel) adapter /i.test(out)) {
+      _WIN_LEGACY_IP_RE.lastIndex = 0;
+      while ((m = _WIN_LEGACY_IP_RE.exec(out))) {
+        if (_isRoutableIp(m[1]) && !excl[m[1]] && !ownSet[m[1]]) { ownSet[m[1]] = 1; ownIps.push(m[1]); }
+      }
+    }
+    _LINUX_OWN_INET_RE.lastIndex = 0;
+    while ((m = _LINUX_OWN_INET_RE.exec(out))) {
+      if (_isRoutableIp(m[1]) && !excl[m[1]] && !ownSet[m[1]]) { ownSet[m[1]] = 1; ownIps.push(m[1]); }
+    }
+    var knownOwn = ownIps.filter(function (ip) { return known.indexOf(ip) >= 0; });
+    var activeParamTarget = (eng && eng.params && eng.params.target) || '';
+    if (knownOwn.length === 1) return knownOwn[0];
+    if (knownOwn.length > 1) return knownOwn.indexOf(activeParamTarget) >= 0 ? activeParamTarget : knownOwn[0];
+
+    var hostMap = _knownHostnameMap(eng);
+    function lookupHost(cand) {
+      if (!cand) return '';
+      var clean = String(cand).trim().replace(/\.$/, '').toLowerCase();
+      if (!clean || _GENERIC_HOST_LABELS[clean]) return '';
+      if (hostMap[clean]) return hostMap[clean];
+      var sh = clean.split('.')[0];
+      if (sh && !_GENERIC_HOST_LABELS[sh] && hostMap[sh]) return hostMap[sh];
+      var offSlug = _OFFSEC_SLUG_OCTET_RE.exec(sh);
+      if (offSlug) {
+        var boxSlug = offSlug[2].toLowerCase();
+        if (boxSlug && !_GENERIC_HOST_LABELS[boxSlug] && hostMap[boxSlug]) return hostMap[boxSlug];
+        var oct = '.' + offSlug[1];
+        var octMatches = known.filter(function (kip) { return String(kip).slice(-oct.length) === oct; });
+        if (octMatches.length === 1) return octMatches[0];
+      }
+      return '';
+    }
+    var pmHost = promptMeta && (promptMeta.hostname || promptMeta.host);
+    if (pmHost) {
+      var pmIp = lookupHost(pmHost);
+      if (pmIp) return pmIp;
+    }
+    if (promptLine) {
+      var sshWin = /^\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@([A-Za-z0-9_.-]+)\s+[A-Za-z]:\\/.exec(_stripAnsi(promptLine));
+      if (sshWin && sshWin[1]) {
+        var swIp = lookupHost(sshWin[1]);
+        if (swIp) return swIp;
+      }
+      var nixAt = /^\s*(?:\([^)]+\)\s*)?\[?[\w.\-]+@([\w.\-]+)(?::[^\s#$%\]]*|\s+[^\r\n#$%\]]*)?\]?\s*[#$%]/.exec(_stripAnsi(promptLine));
+      if (nixAt && nixAt[1]) {
+        var nxIp = lookupHost(nixAt[1]);
+        if (nxIp) return nxIp;
+      }
+    }
+    var sysHost = /^\s*Host Name:\s*([A-Za-z0-9_.-]+)\s*$/im.exec(out)
+      || /^\s*COMPUTERNAME=([A-Za-z0-9_.-]+)\s*$/im.exec(out);
+    if (sysHost && sysHost[1]) {
+      var shIp = lookupHost(sysHost[1]);
+      if (shIp) return shIp;
+    }
+    if (/\bhostname\b/i.test(String(command || ''))) {
+      var outLines = out.split(/\r?\n/);
+      for (var li = 0; li < outLines.length && li < 40; li++) {
+        var tok = outLines[li].trim();
+        if (!tok || !/^[A-Za-z0-9][A-Za-z0-9_.-]{1,62}$/.test(tok)) continue;
+        var hnIp = lookupHost(tok);
+        if (hnIp) return hnIp;
+      }
+    }
+    // Unique foothold identity fallback: if a careless paste omits IP/hostname (e.g. only `--- /home/devuser/local.txt ---`
+    // or `uid=1000(devuser)`), map non-generic shell/flag-home usernames that belong to uniquely one known foothold host.
+    var userMap = _knownFootholdUserMap(eng);
+    var candUsers = [];
+    if (promptMeta && promptMeta.user) candUsers.push(promptMeta.user);
+    var uidM = /\buid=\d+\(([A-Za-z0-9_.-]+)\)/.exec(out);
+    if (uidM && uidM[1]) candUsers.push(uidM[1]);
+    var flagHomeM = /(?:\/home\/|C:\\Users\\)([A-Za-z0-9_.-]+)(?:\/|\\)(?:Desktop(?:\/|\\))?(?:local|user|proof|root)\.txt\b/i.exec(String(command || '') + '\n' + out);
+    if (flagHomeM && flagHomeM[1]) candUsers.push(flagHomeM[1]);
+    for (var ui = 0; ui < candUsers.length; ui++) {
+      var normU = _normFootholdUser(candUsers[ui]);
+      if (normU && userMap[normU]) return userMap[normU];
+    }
+    return '';
+  }
+
+  var _GENERIC_USER_LABELS = {
+    root: 1, administrator: 1, admin: 1, system: 1, 'local service': 1, 'network service': 1,
+    guest: 1, defaultaccount: 1, wdagutilityaccount: 1, 'www-data': 1, apache: 1, nginx: 1,
+    http: 1, httpd: 1, nobody: 1, nogroup: 1, daemon: 1, bin: 1, sys: 1, sync: 1,
+    mysql: 1, postgres: 1, oracle: 1, redis: 1, mongodb: 1, tomcat: 1, jenkins: 1, git: 1,
+    ubuntu: 1, debian: 1, kali: 1, centos: 1, 'ec2-user': 1, vagrant: 1, docker: 1,
+    user: 1, test: 1, student: 1, offsec: 1, htb: 1, thm: 1
+  };
+  function _normFootholdUser(raw) {
+    var u = String(raw || '').trim().replace(/\(\d+\)$/, '').replace(/^[^\\\/]+[\\\/]/, '').replace(/@.*$/, '').toLowerCase();
+    if (!u || _GENERIC_USER_LABELS[u]) return '';
+    return u;
+  }
+  function _knownFootholdUserMap(eng) {
+    var map = {}, knownSet = {};
+    ((eng && eng.targets) || []).forEach(function (t) { if (t && t.ip) knownSet[t.ip] = 1; });
+    if (!(OBOL.facts && OBOL.facts.factFromJson && OBOL.facts.ProofState)) return map;
+    var SUP = OBOL.facts.ProofState.SUPPORTED;
+    ((eng && eng.facts) || []).forEach(function (raw) {
+      var f = raw && raw.kind ? raw : OBOL.facts.factFromJson(raw);
+      if (!f || f.state !== SUP) return;
+      if ((f.kind === 'foothold.linux' || f.kind === 'foothold.windows' || f.kind === 'access.shell' || f.kind === 'ssh.authenticated' || f.kind === 'winrm.authenticated' || f.kind === 'rdp.authenticated' || f.kind === 'credential.validated') && String(f.scope).indexOf('host:') === 0) {
+        var ip = f.scope.slice(5), v = f.value || {};
+        if (!knownSet[ip]) return;
+        var u = _normFootholdUser(v.identity || v.user || v.username || '');
+        if (!u) return;
+        if (Object.prototype.hasOwnProperty.call(map, u)) {
+          if (map[u] !== ip) map[u] = '';
+        } else {
+          map[u] = ip;
+        }
+      }
+    });
+    return map;
+  }
+
+  function _normCmdLoose(s) {
+    return String(s || '').trim().replace(/\s+/g, '');
+  }
+  function _matchCopiedCommand(command, opts) {
+    opts = opts || {};
+    var norm = _normPromptCmd(command);
+    if (!norm) return null;
+    var loose = _normCmdLoose(command);
+    var q = getCopiedQueue();
+    for (var i = 0; i < q.length; i++) {
+      var item = q[i];
+      if (!item || !item.command) continue;
+      var iTgts = (Array.isArray(item.targets) && item.targets.length) ? item.targets : _extractCommandBatchMeta(item.command, item.target).targets;
+      if (opts.scopeTarget && !opts.fromSession) {
+        if (iTgts.length ? (iTgts.indexOf(opts.scopeTarget) < 0) : (item.target && opts.scopeTarget !== item.target)) continue;
+      }
+      if (opts.selfHostTarget) {
+        if (iTgts.length ? (iTgts.indexOf(opts.selfHostTarget) < 0) : (item.target && opts.selfHostTarget !== item.target)) continue;
+      }
+      if (opts.observedTarget) {
+        if (iTgts.length ? (iTgts.indexOf(opts.observedTarget) < 0) : (item.target && opts.observedTarget !== item.target)) continue;
+      }
+      if (_normPromptCmd(item.command) === norm || (loose.length >= 12 && _normCmdLoose(item.command) === loose)
+          || (item.isBatchCommand && _isSingleNxcValidateCmd(command) && _batchContainsSegment(item.command, command))) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  function _inboundListenerPeerIp(command, stdout, opts) {
+    opts = opts || {};
+    var cmd = String(command || '').trim();
+    if (cmd && !/\b(?:nc|ncat|netcat|penelope|pwncat(?:-cs)?|socat|msfconsole)\b/i.test(cmd)) return '';
+    var out = _unwrapPenelopeSessionPath(_stripAnsi(String(stdout || '')));
+    var m = /connect to \[[^\]]+\] from [^\r\n]*?\[(\d{1,3}(?:\.\d{1,3}){3})\]/i.exec(out)
+      || /(?:Ncat:\s*)?Connection (?:received )?(?:from|on)\s+\[?(\d{1,3}(?:\.\d{1,3}){3})\]?\b/i.exec(out)
+      || /\[New Reverse Shell\]\s*(?:->|=>|[\u2192\u21e8\u2794\u279c\u27a1])+\s*\S+\s+(\d{1,3}(?:\.\d{1,3}){3})\b/i.exec(out)
+      || /got reverse shell from\s+[A-Za-z0-9][\w.-]{0,63}~(\d{1,3}(?:\.\d{1,3}){3})\b/i.exec(out)
+      || /\.penelope\/sessions\/[^\s\/]*?[~-](\d{1,3}(?:\.\d{1,3}){3})-[A-Za-z0-9_]+/i.exec(out)
+      || /(?:\[\+\]|\[\*\]|\[\d{2}:\d{2}:\d{2}\])\s*(?:received|got|accepted)\s+connection\s+from\s+(\d{1,3}(?:\.\d{1,3}){3})\b/i.exec(out)
+      || /\b(\d{1,3}(?:\.\d{1,3}){3}):\d+:\s*registered new host w\/\s*db\b/i.exec(out)
+      || /\bsocat\[\d+\][^\r\n]*\baccepting connection from\s+(?:AF=\d+\s+)?(\d{1,3}(?:\.\d{1,3}){3})(?::\d+|\b)/i.exec(out)
+      || /\[\*\]\s*(?:Meterpreter|Command shell) session \d+ opened\s*\([^)\r\n]*->\s*(\d{1,3}(?:\.\d{1,3}){3}):\d+\)/i.exec(out);
+    if (m && _isRoutableIp(m[1]) && m[1] !== opts.lhost && (opts.self || []).indexOf(m[1]) < 0) return m[1];
+    return '';
+  }
+
+  function _remoteShellPeerTarget(command, stdout, opts) {
+    opts = opts || {};
+    var cmd = String(command || '').trim();
+    var inboundIp = _inboundListenerPeerIp(cmd, stdout, opts);
+    if (inboundIp) return inboundIp;
+    if (cmd && (_isSessionLauncherCmd(cmd)
+        || /^(?:(?:sudo|proxychains4?(?:\s+-q|\s+-f\s+\S+)*|time|rlwrap(?:\s+-\S+)*)\s+)*(?:impacket-dcomexec|dcomexec(?:\.py)?|winrs|xfreerdp3?|rdesktop)\b/i.test(cmd)
+        || (/^(?:(?:sudo|proxychains4?(?:\s+-q|\s+-f\s+\S+)*|time|rlwrap(?:\s+-\S+)*)\s+)*(?:smbclient|rpcclient)\b/i.test(cmd) && !/\s-(?:c|L)\b/.test(cmd)))) {
+      return detectTarget(cmd, stdout, opts);
+    }
+    return '';
+  }
 
   // Rewrite one IP to another throughout a capture - for a reverted lab whose target IP changed. The match
   // is bounded so 10.129.95.6 never rewrites inside 10.129.95.66, and only whole dotted-quads are touched.
@@ -749,12 +1420,112 @@
     if (!eng || !eng.id || _healedEngs[eng.id]) return false;
     _healedEngs[eng.id] = 1;
     var acts = eng.activities || [];
+    var existingFacts = eng.facts || [];
+    var adminSweepActs = acts.filter(function (a) {
+      if (!a || !a.stdout) return false;
+      var cmdS = String(a.dispatch || a.command || '') + '\n' + String(a.stdout || '');
+      if (!/(?:for\s+\/[fd]\s+(?:"[^"]*"\s+)?%[A-Za-z]\s+in\s+\([^)]*C:\\Users|Get-ChildItem\s+(?:-Path\s+)?C:\\(?:Users\b|\s+-Include\b|\s|$))/i.test(cmdS) || !/\b(?:proof|root)\.txt\b/i.test(cmdS)) return false;
+      var tIp0 = a.target || (eng.params && eng.params.target) || '';
+      if (!tIp0) return false;
+      var hSc = 'host:' + tIp0;
+      var hasAdmin = existingFacts.some(function (f) { return f && f.state === 'supported' && f.scope === hSc && (f.kind === 'access.admin' || f.kind === 'access.system'); });
+      var alreadyDone = existingFacts.some(function (f) { return f && f.state === 'supported' && f.scope === hSc && (f.kind === 'objective.root_flag' || f.kind === 'host.system_flag_sweep_complete'); });
+      return hasAdmin && !alreadyDone;
+    });
     var targetsToHeal = acts.filter(function (a) {
       return a && a.stdout && /\benum4linux(?:-ng)?\b/i.test(a.command || a.dispatch || '')
         && (!(a.produced || []).some(function (k) { return k === 'ad.user_list'; })
           || (a.produced || []).some(function (k) { return k === 'blocker.protected_users'; }));
     });
-    if (!targetsToHeal.length) return false;
+    var asyncCallbackActs = acts.filter(function (a) {
+      if (!a || !a.stdout || !a.outcome || !a.outcome.retireCommand) return false;
+      if (!/\b(?:make sure you have a listener|check your listener|waiting for (?:reverse )?(?:shell|callback)|payload sent[^\r\n]*listener)\b/i.test(a.stdout)) return false;
+      var tIpA = a.target || (eng.params && eng.params.target) || '';
+      if (!tIpA) return false;
+      var hScA = 'host:' + tIpA;
+      var hasFh = existingFacts.some(function (f) { return f && f.state === 'supported' && f.scope === hScA && /^(?:foothold\.|access\.shell$)/.test(f.kind || ''); });
+      return !hasFh && !(a.produced || []).some(function (k) { return /^(?:foothold\.|access\.)/.test(k || ''); });
+    });
+    var flagPrivDeniedActs = acts.filter(function (a) {
+      if (!a || !a.outcome) return false;
+      var aidF = a.action_id || a.actionId || '';
+      if (aidF !== 'flag-hunt-linux' && aidF !== 'flag-hunt-windows') return false;
+      var sigsF = a.outcome.signals || {};
+      var txtF = String(a.stdout || '');
+      var hasDenialF = !!(sigsF.authorizationDenied || /(?:^|\n)\s*(?:[A-Za-z0-9_./-]+:\s+){1,3}Permission denied\b|Access to the path\s+['"][^'"\r\n]+['"]\s+is denied|CategoryInfo\s*:\s*PermissionDenied|UnauthorizedAccessException/i.test(txtF));
+      if (!hasDenialF || a.outcome.kind === 'authorization-denied') return false;
+      var tIpF = a.target || (eng.params && eng.params.target) || '';
+      if (!tIpF) return false;
+      var hScF = 'host:' + tIpF;
+      var hasLocalFlag = existingFacts.some(function (f) { return f && f.state === 'supported' && f.scope === hScF && (f.kind === 'objective.local_flag' || f.kind === 'objective.flag'); });
+      return !hasLocalFlag;
+    });
+    if (asyncCallbackActs.length || flagPrivDeniedActs.length) {
+      OBOL.store.update(function (e) {
+        (e.activities || []).forEach(function (x) {
+          if (asyncCallbackActs.some(function (ac) { return ac && x && ac.at === x.at && ac.command === x.command; }) && x.outcome) {
+            x.outcome.kind = 'partial';
+            x.outcome.status = 'unresolved';
+            x.outcome.conclusive = false;
+            x.outcome.retireCommand = false;
+            x.outcome.retryable = true;
+            x.outcome.title = 'Callback dispatched; listener session unverified';
+            x.outcome.summary = 'The trigger command dispatched its callback, while session confirmation lives in your listener terminal.';
+          }
+          if (flagPrivDeniedActs.some(function (fa) { return fa && x && fa.at === x.at && fa.command === x.command; }) && x.outcome) {
+            x.outcome.kind = 'authorization-denied';
+            x.outcome.status = 'blocked';
+            x.outcome.conclusive = true;
+            x.outcome.next = 'alternate-context';
+            x.outcome.retireCommand = true;
+            x.outcome.retireMove = true;
+            x.outcome.retryable = true;
+            x.outcome.title = 'Flag file exists but current shell lacks read permission';
+            x.outcome.summary = 'The command reached the target host and found local.txt / user.txt, but the current shell user lacks read permissions on the file.';
+            x.outcome.detail = 'The located flag path remains recorded in facts. Escalate privilege via local enumeration and privilege escalation, then return once root/Administrator privilege lands.';
+            if (!Array.isArray(x.outcome.errorFixes)) x.outcome.errorFixes = [];
+            if (!x.outcome.errorFixes.some(function (ef) { return ef && ef.id === 'err-flag-permission-denied'; })) {
+              x.outcome.errorFixes.push({
+                id: 'err-flag-permission-denied',
+                title: 'Local Flag Exists but Current Shell Lacks Read Permission',
+                why: 'local.txt / user.txt exists on the target, but the current shell user is denied read access (for example 0640 root:root or Administrator-only ACL).',
+                fixCmd: 'sudo -n -l 2>/dev/null; find / -perm -4000 -type f 2>/dev/null; ls -la /usr/local/ 2>/dev/null'
+              });
+            }
+          }
+        });
+      }, 'evidence');
+    }
+    if (!targetsToHeal.length && !adminSweepActs.length) return (asyncCallbackActs.length + flagPrivDeniedActs.length) > 0;
+    var allAddedFacts = [];
+    adminSweepActs.forEach(function (act) {
+      var tIp = act.target || (eng.params && eng.params.target) || 'target';
+      var dom = OBOL.store.targetIdentity ? OBOL.store.targetIdentity(tIp).domain : (eng.params && eng.params.domain) || '';
+      var cmdForParse = String(act.dispatch || act.command || '');
+      if (!/\b(?:proof|root)\.txt\b/i.test(cmdForParse) && /\b(?:proof|root)\.txt\b/i.test(act.stdout || '')) {
+        var mCmd = /(cmd\s+\/c\s+"[^"]*(?:proof|root)\.txt[^"]*")/i.exec(act.stdout || '');
+        if (mCmd) cmdForParse = mCmd[1];
+      }
+      var sr = OBOL.parsers.parseActionOutput({
+        actionId: act.action_id || 'flag-hunt-root-windows',
+        command: cmdForParse,
+        stdout: String(act.stdout || ''),
+        source: act.command || 'paste',
+        scope: 'host:' + tIp,
+        domain: dom
+      });
+      var sFacts = ((sr && sr.facts) || []).filter(function (f) { return f && f.kind === 'host.system_flag_sweep_complete'; });
+      if (sFacts.length && OBOL.store.addFacts) {
+        var nAdd = OBOL.store.addFacts(sFacts, 'evidence', tIp);
+        if (nAdd > 0) {
+          allAddedFacts = allAddedFacts.concat(sFacts);
+        }
+      }
+    });
+    if (allAddedFacts.length && OBOL.coach && typeof OBOL.coach.maybeAutoFocusAfterSweep === 'function') {
+      try { OBOL.coach.maybeAutoFocusAfterSweep({ facts: allAddedFacts }); } catch (_e) {}
+    }
+    if (!targetsToHeal.length) return allAddedFacts.length > 0;
     var healingScopes = {};
     targetsToHeal.forEach(function (a) { healingScopes['host:' + (a.target || (eng.params && eng.params.target) || 'target')] = true; });
     OBOL.store.update(function (e) {
@@ -936,8 +1707,9 @@
   // returns { ok, added, facts, cmd, lines, fileName } or { ok:false, reason:'empty'|'parsers'|'error', error? }
   function run(opts) {
     opts = opts || {};
-    var text = opts.text || opts.stdout || '';
+    var text = _normalizeUtf16Text(opts.text || opts.stdout || '');
     if (OBOL._parserCommon && OBOL._parserCommon._normalize_cr) text = OBOL._parserCommon._normalize_cr(text);
+    text = _unwrapSpacePaddedConsole(text);
     var hasPromptTelemetry = Boolean(opts && ((opts.promptLine && String(opts.promptLine).trim()) || (opts.followPrompt && String(opts.followPrompt).trim())));
     if (!text.trim() && !hasPromptTelemetry) return { ok: false, reason: 'empty' };
     var ar = null, ws = null;
@@ -980,9 +1752,10 @@
     // out-of-order evidence still reach the right parser. Lineage/tool below stay the honest `cmd`.
     var dispatchCmd = dispatchLabel(cmd, trimmedText);
     var firstTok = rawOptCmd.split(/\s+/)[0] || '';
-    var originalAction = opts.actionId || '';
+    var originalAction = opts.actionId || binding.actionId || '';
     if (inferredCmd && rawOptCmd && (extractTool(inferredCmd) !== extractTool(rawOptCmd)
-      || (OBOL.context && OBOL.context.serviceOf && OBOL.context.serviceOf(inferredCmd) !== OBOL.context.serviceOf(rawOptCmd)))) originalAction = '';
+      || (OBOL.context && OBOL.context.serviceOf && OBOL.context.serviceOf(inferredCmd) !== OBOL.context.serviceOf(rawOptCmd)))
+      && !(_isBatchValidateCmd(inferredCmd) && _isBatchValidateCmd(rawOptCmd))) originalAction = '';
     var inferredActId = originalAction || (/^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(firstTok) ? firstTok : '') || (lastCopiedFallback ? lastCopiedFallback.actionId : '');
     if (!inferredActId && cmd) {
       if (/\bbloodyAD\b/i.test(cmd)) inferredActId = 'bloodyad-acl';
@@ -991,6 +1764,7 @@
       else if (/\bbloodhound-python\b|--bloodhound\b/i.test(cmd)) inferredActId = 'bloodhound-collect';
       else if (/\b(?:impacket-)?GetNPUsers(?:\.py)?\b|--asreproast\b/i.test(cmd)) inferredActId = 'asrep-roast';
       else if (/\b(?:impacket-)?GetUserSPNs(?:\.py)?\b|--kerberoasting\b/i.test(cmd)) inferredActId = 'kerberoast';
+      else if (_isBatchValidateCmd(cmd)) inferredActId = 'validate-credential';
       else if (binding.attentionFrame && binding.attentionFrame.matchedCatalogMove && binding.attentionFrame.matchedCatalogMove.id) {
         inferredActId = binding.attentionFrame.matchedCatalogMove.id;
       } else if (binding.attentionFrame && binding.attentionFrame.matchedCopy && binding.attentionFrame.matchedCopy.actionId) {
@@ -998,8 +1772,11 @@
       }
     }
     var parseText = trimmedText;
-    if (/\bxp_cmdshell\b/i.test(cmd) && !/\bxp_cmdshell\b/i.test(trimmedText)) {
-      parseText = cmd + '\n' + trimmedText;
+    if (!opts.fromSession && rawSegs && rawSegs.length === 1 && rawSegs[0] && rawSegs[0].command && rawSegs[0].command.indexOf('\n') >= 0 && typeof rawSegs[0].stdout === 'string') {
+      parseText = rawSegs[0].stdout.trim();
+    }
+    if (/\bxp_cmdshell\b/i.test(cmd) && !/\bxp_cmdshell\b/i.test(parseText)) {
+      parseText = cmd + '\n' + parseText;
     }
     // Learn the operator's LHOST from the paste's own prompt (`[tun0:10.10.14.191]`) when not already set,
     // so {{lhost}} stops reading "needs: lhost" the moment a real terminal capture goes through.
@@ -1042,6 +1819,23 @@
     if (!resolvedContext.followPrompt && rawSegs.length === 1 && rawSegs[0] && rawSegs[0].followPrompt) {
       resolvedContext.followPrompt = rawSegs[0].followPrompt;
     }
+    var exitCode = (typeof opts.exitCode === 'number' && !isNaN(opts.exitCode) && opts.exitCode >= 0) ? opts.exitCode : null;
+    if (exitCode === null && rawSegs.length === 1 && rawSegs[0] && typeof rawSegs[0].exitCode === 'number') {
+      exitCode = rawSegs[0].exitCode;
+    }
+    if (exitCode === null && !opts.fromSession) {
+      var tailExitLines = trimmedText.split(/\r?\n/);
+      for (var tli = tailExitLines.length - 1; tli >= 0; tli--) {
+        var tlClean = _stripAnsi(tailExitLines[tli]);
+        if (!tlClean.trim()) continue;
+        if (/^\s*(?:[┌╭]──|-\([\w.-]+[@㉿][\w.-]+\)-\[|\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}[^\r\n]*\]\s*$|(?:[└╰]─|-\s*)\s*[#$%>]\s*$)/.test(tlClean)) {
+          var tlRc = _extractStampExitCode(tlClean);
+          if (tlRc !== null) { exitCode = tlRc; break; }
+          continue;
+        }
+        break;
+      }
+    }
     var activeSegs = rawSegs.filter(function (s) {
       if (!s) return false;
       var sc = String(s.command || '').trim();
@@ -1049,6 +1843,9 @@
       if (/^(?:exit|logout|quit|clear|cls)$/i.test(sc) && !so) return false;
       return !!(sc || so);
     });
+    if (exitCode === null && activeSegs.length === 1 && activeSegs[0] && typeof activeSegs[0].exitCode === 'number') {
+      exitCode = activeSegs[0].exitCode;
+    }
     var sequenceCommands = activeSegs.length > 1
       ? activeSegs.map(function (s) { return String(s.command || '').trim(); }).filter(Boolean)
       : [];
@@ -1067,17 +1864,26 @@
         if (activeSegs.length > 1) {
           var segFacts = [];
           var segSeed = (resolvedContext && resolvedContext.facts && resolvedContext.facts.facts) ? resolvedContext.facts.facts.slice() : [];
+          var segKnownIps = _knownTargets(eng);
+          var segSelfIps = selfIpsFromInterfaceDump(cmd, trimmedText);
           activeSegs.forEach(function (seg) {
             var segCmd = String(seg.command || '').trim();
             var segText = (seg.promptLine ? seg.promptLine + '\n' : '') + (seg.stdout || '');
             var segDispatch = dispatchLabel(segCmd, segText);
+            var segScope = scope;
+            if (!opts.forceTarget) {
+              var segDetIp = detectTarget(segCmd, seg.stdout || '', { lhost: params.lhost || '', known: segKnownIps, self: segSelfIps });
+              if (segDetIp && _isRoutableIp(segDetIp) && segKnownIps.indexOf(segDetIp) >= 0) {
+                segScope = 'host:' + segDetIp;
+              }
+            }
             var segCtx = Object.assign({}, resolvedContext, { facts: { facts: segSeed }, followPrompt: seg.followPrompt || '' });
             var sr = OBOL.parsers.parseActionOutput({
               actionId: inferredActId,
               command: segDispatch,
               stdout: segText,
               source: segCmd || opts.fileName || cmd || 'paste',
-              scope: scope,
+              scope: segScope,
               domain: resolvedContext.targetDomain || '',
               context: segCtx,
               observedAt: typeof opts.at === 'number' ? opts.at / 1000 : undefined
@@ -1114,7 +1920,49 @@
       }
     } catch (e) { res = { facts: [] }; parseError = (e && e.message) || 'parse failed'; }
     if (res && res.error) parseError = res.error; // a sub-parser threw but earlier facts survived
-    var facts = (res && res.facts) || [];
+    var rawParsedFacts = (res && res.facts) || [];
+    var existingHostFs = (OBOL.store && OBOL.store.factSetForTarget && scopeIp) ? OBOL.store.factSetForTarget(scopeIp) : null;
+    var activeLoopFwd = _matchLoopbackForward(cmd || dispatchCmd, trimmedText);
+    if (activeLoopFwd && activeLoopFwd.target === scopeIp && activeLoopFwd.localPort && activeLoopFwd.remotePort) {
+      var fwdLpNum = Number(activeLoopFwd.localPort);
+      var fwdRpNum = Number(activeLoopFwd.remotePort);
+      for (var fli = 0; fli < rawParsedFacts.length; fli++) {
+        var flf = rawParsedFacts[fli];
+        if (!flf || flf.scope !== scope) continue;
+        if (flf.kind === ('port:' + fwdLpNum) && fwdLpNum !== fwdRpNum) {
+          flf.kind = 'port:' + fwdRpNum;
+          flf.value = Object.assign({}, flf.value || {}, { port: fwdRpNum, forwardedLocalPort: fwdLpNum, tunneled: true });
+        } else if (flf.value && typeof flf.value === 'object') {
+          if (Number(flf.value.port) === fwdLpNum) {
+            flf.value = Object.assign({}, flf.value, { port: fwdRpNum, forwardedLocalPort: fwdLpNum, tunneled: true });
+          } else if (/^(?:http\.|web\.|vuln\.|service\.)/.test(flf.kind || '')) {
+            flf.value = Object.assign({}, flf.value, { port: flf.value.port || fwdRpNum, forwardedLocalPort: fwdLpNum, tunneled: true });
+          }
+        }
+      }
+    }
+    if (existingHostFs && (existingHostFs.has('foothold.linux') || existingHostFs.has('foothold.windows') || existingHostFs.has('foothold.webshell') || existingHostFs.has('access.shell'))) {
+      for (var dpfi = 0; dpfi < rawParsedFacts.length; dpfi++) {
+        var dpff = rawParsedFacts[dpfi];
+        if (dpff && dpff.scope === scope && dpff.value && typeof dpff.value === 'object'
+            && /^(?:credential\.(?:available|plaintext|password|candidate)|hash\.(?:crackable|candidate)|db\.creds|loot\.(?:material|files|archive)|web\.cms)$/.test(dpff.kind || '')) {
+          dpff.value.discoveredPostFoothold = true;
+        }
+      }
+    }
+    var hostIsMultihomed = !!(existingHostFs && (existingHostFs.has('host.multihomed') || existingHostFs.has('pivot.candidate')))
+      || rawParsedFacts.some(function (f) { return f && (f.kind === 'host.multihomed' || f.kind === 'pivot.candidate'); });
+    var isClientSessionInspectCmd = /\breg\s+query\b|PuTTY\\Sessions|SimonTatham|\bcmdkey\b|known_hosts|\.ssh\/config|WinSCP/i.test((cmd || '') + '\n' + (dispatchCmd || ''));
+    var facts = rawParsedFacts.filter(function (f) {
+      if (!f) return false;
+      if (f.scope && /^domain:/i.test(f.scope)) {
+        f.scope = 'domain:' + f.scope.slice(7).trim().replace(/\.$/, '').toLowerCase();
+      }
+      if (!hostIsMultihomed && isClientSessionInspectCmd && (f.kind === 'network.subnet_candidate' || f.kind === 'host.arp_neighbor') && f.value && f.value.via === 'context-phase-pivot') {
+        return false;
+      }
+      return true;
+    });
     var frameOverviewFs = (resolvedContext && resolvedContext._frame && (resolvedContext._frame.overviewFacts || (resolvedContext._frame.projections && resolvedContext._frame.projections[JSON.stringify([resolvedContext.credentialId || null, '', 'overview'])]))) || null;
     var existingFs = frameOverviewFs
       || ((isDryProbeSentinel && resolvedContext && resolvedContext.facts && typeof resolvedContext.facts.has === 'function')
@@ -1132,7 +1980,10 @@
     var progressFacts = facts.filter(function (f) { return f && !/^(?:blocker\.|ssh\.key_rejected$|credential\.(?:validation|authorization)$)/.test(f.kind); });
     var metaFacts = facts.filter(function (f) { return f && /^(?:blocker\.|ssh\.key_rejected$|credential\.(?:validation|authorization)$)/.test(f.kind); });
     var outcome = classifyOutcome({ text: trimmedText, command: cmd || dispatchCmd, actionId: inferredActId,
-      facts: facts, previousFacts: existingFs, parseError: parseError, diagnostics: (res && res.diagnostics) || [], context: resolvedContext });
+      facts: facts, previousFacts: existingFs, parseError: parseError, diagnostics: (res && res.diagnostics) || [], context: resolvedContext, exitCode: exitCode });
+    if (/^\s*(?:sudo\s+)?(?:nmap|masscan|rustscan)\b/i.test(cmd || dispatchCmd || '') && outcome && outcome.context && outcome.context.principal) {
+      outcome.context.principal = '';
+    }
     outcome.routing = routing;
     var knownCredentialIds = (OBOL.context && progressFacts.length > 0) ? OBOL.context.credentials(OBOL.store.active()).map(function (c) { return c.id; }) : [];
     if (!opts.fromSession && !opts.forceTarget && progressFacts.length > 0) {
@@ -1165,11 +2016,12 @@
         return facts.some(function (f) { return f.state === 'supported' && (f.scope === scope || f.scope === 'engagement' || /^domain:/.test(f.scope || '')) && pattern.test(f.kind); });
       }
       var observationAt = typeof opts.at === 'number' ? opts.at / 1000 : Date.now() / 1000;
+      function _tsSec(ts) { var n = Number(ts || 0); return n > 1e11 ? n / 1000 : n; }
       function clear(kind, matches, domainRepair) {
         if (blockers.indexOf(kind) >= 0 && !(kind === 'blocker.logon_failure' && outcome && outcome.kind !== 'rejected' && added > 0)) return;
         var fsClear = OBOL.store.factSet(), before = fsClear.facts.length;
         fsClear.facts = fsClear.facts.filter(function (f) {
-          if (f.kind !== kind || (f.created_at && f.created_at > observationAt)) return true;
+          if (f.kind !== kind || (f.created_at && _tsSec(f.created_at) > observationAt)) return true;
           var sameScope = f.scope === scope;
           if (domainRepair && /^domain:/.test(f.scope || '')) {
             var realm = String(resolvedContext.authRealm || resolvedContext.targetDomain || '').toLowerCase().replace(/\.$/, '');
@@ -1203,20 +2055,78 @@
         });
       }
       var kerberosSuccess = facts.some(function (f) {
-        return f.state === 'supported' && /^(kerberos\.tickets|hash\.(asrep|tgs))$/.test(f.kind);
+        if (!f || f.state !== 'supported') return false;
+        if (/^(?:kerberos\.(?:tickets|tgt)|hash\.(?:asrep|tgs)|ldap\.authenticated)$/.test(f.kind)) return true;
+        return /\bfaketime\b|(?:\s|^)(?:-k|--kerberos)\b|GetUserSPNs|GetNPUsers|getTGT|getST|kerbrute|certipy/i.test(cmd)
+          && /^(?:credential\.validated|(?:smb|winrm|rdp|mssql)\.authenticated)$/.test(f.kind);
       });
-      if (kerberosSuccess || (/\b(?:ntpdate|ntpsec-ntpdate|rdate)\b/i.test(cmd) && /(?:step|adjust) time|offset\s+[-+]?\d|time server/i.test(trimmedText))) clear('blocker.clock_skew', null, true);
+      var isTimeSyncCmd = /\b(?:ntpdate|ntpsec-ntpdate|obol-kdc-sync|rdate)\b/i.test(cmd) && !/\brdate\b[^\r\n]*\s-p\b/i.test(cmd);
+      var hasTimeSyncOk = /(?:step|adjust) time|offset\s+[-+]?\d|time server|\[\+\]\s*Clock synced/i.test(trimmedText)
+        || /^\s*(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b/im.test(trimmedText);
+      if (kerberosSuccess || (isTimeSyncCmd && hasTimeSyncOk)) {
+        clear('blocker.clock_skew', null, true);
+        if (isTimeSyncCmd && hasTimeSyncOk) {
+          clear('kerberos.clock_skew', null, true);
+          clear('host.clock_skew', null, true);
+        }
+      }
       if (proven(/^(credential\.(?:validated|available)|(?:smb|ldap|winrm|rdp|ssh)\.authenticated|ad\.user_list)$/)) {
         clear('blocker.samr_null_denied');
       }
+      var isTargetSuccessOutcome = !!(outcome && outcome.kind === 'success');
+      if (isTargetSuccessOutcome || proven(/^(?:access\.(?:admin|system|root)|foothold\.(?:windows|linux|webshell)|objective\.(?:local_flag|root_flag|flag)|loot\..+|credential\.validated)$/)) {
+        clear('blocker.access_denied');
+      }
       if (proven(/^(credential\.(?:validated|available|plaintext|password|ntlm_hash|netntlm|certificate|ssh_key|candidate|authorization)|(?:smb|ldap|winrm|rdp|ssh|ftp|mssql|wmi|mysql|postgres)\.authenticated|smb\.(?:null_session|guest_session|share_readable|share_writable)|ad\.(?:anonymous_bind|user_list|acl_lead|control_paths|domain_control|gmsa|cert_template_vulnerable)|foothold\.(?:windows|linux|webshell)|access\.(?:shell|admin|system|root)|objective\.(?:local_flag|root_flag|flag)|hash\.(?:asrep|tgs|ntlm|krbtgt|crackable|candidate)|loot\..+|web\.(?:lfi_confirmed|sqli_confirmed|rce_confirmed))$/)) {
-        clear('blocker.logon_failure'); clear('blocker.password_change', sameAuthentication);
-        clear('blocker.lockout'); clear('blocker.account_restricted'); clear('blocker.password_restriction'); clear('blocker.protected_users');
+        clear('blocker.logon_failure', sameAuthentication); clear('blocker.password_change', sameAuthentication);
+        clear('blocker.lockout', sameAuthentication); clear('blocker.account_restricted', sameAuthentication); clear('blocker.password_restriction', sameAuthentication); clear('blocker.protected_users', sameAuthentication);
       }
       if (proven(/^winrm\.authenticated$/)) clear('blocker.winrm_closed');
+      var hasNewActiveLigoloListener = facts.some(function (f) { return f && f.state === 'supported' && f.kind === 'pivot.listener_active'; });
+      var hasNewLigoloTunnelUp = facts.some(function (f) { return f && f.state === 'supported' && (f.kind === 'tunnel.route' || (f.kind === 'pivot.tunnel.active' && f.value && f.value.type === 'ligolo')); });
+      var hasLigoloSessionReset = blockers.indexOf('blocker.ligolo_keepalive_drop') >= 0
+        || blockers.indexOf('blocker.ligolo_no_session') >= 0
+        || blockers.indexOf('blocker.pivot_route_blackhole') >= 0
+        || blockers.indexOf('blocker.pivot_tunnel_down') >= 0
+        || /\bscope\s+link\b[^\r\n]*\blinkdown\b|\b(?:Lost tunnel connection with agent|Agent dropped|Cleaning up stale routes|Tunnel cleaned up|(?:error:|erro\[\d+\])\s*no sessions? available)\b/i.test(trimmedText)
+        || (!hasNewActiveLigoloListener && /\bAgent joined\b/i.test(trimmedText));
+      var hasLigoloTunnelDead = blockers.indexOf('blocker.ligolo_no_session') >= 0
+        || blockers.indexOf('blocker.pivot_route_blackhole') >= 0
+        || blockers.indexOf('blocker.pivot_tunnel_down') >= 0
+        || /\bscope\s+link\b[^\r\n]*\blinkdown\b|\b(?:Lost tunnel connection with agent|Agent dropped|Cleaning up stale routes|Tunnel cleaned up|(?:error:|erro\[\d+\])\s*no sessions? available)\b/i.test(trimmedText);
+      if (hasLigoloSessionReset && !hasNewActiveLigoloListener) {
+        var fsLigClear = OBOL.store.factSet(), ligBefore = fsLigClear.facts.length;
+        fsLigClear.facts = fsLigClear.facts.filter(function (f) {
+          if (f.kind === 'pivot.listener_active') {
+            return !!(f.created_at && _tsSec(f.created_at) > observationAt);
+          }
+          if (hasLigoloTunnelDead && !hasNewLigoloTunnelUp) {
+            if (f.kind === 'tunnel.route' && f.value && f.value.via === 'ligolo') {
+              return !!(f.created_at && _tsSec(f.created_at) > observationAt);
+            }
+            if (f.kind === 'pivot.active' && f.value && f.value.via === 'ligolo') {
+              return !!(f.created_at && _tsSec(f.created_at) > observationAt);
+            }
+            if (f.kind === 'pivot.tunnel.active' && f.value && f.value.type === 'ligolo') {
+              return !!(f.created_at && _tsSec(f.created_at) > observationAt);
+            }
+          }
+          return true;
+        });
+        if (fsLigClear.facts.length !== ligBefore) OBOL.store.setFacts(fsLigClear, 'retract');
+        OBOL.store.update(function (engUpd) {
+          if (!engUpd || !engUpd.ui || !engUpd.ui.prepDone) return;
+          Object.keys(engUpd.ui.prepDone).forEach(function (pk) {
+            if (/^ligfwd(?:-http)?:/.test(pk)) delete engUpd.ui.prepDone[pk];
+          });
+        }, 'ui');
+      }
       if (/xp_cmdshell/i.test(cmd) && proven(/^(access\.system|foothold\.windows)$/)) clear('blocker.xp_cmdshell_disabled');
-      if (proven(/^(?:ad\.domain_known|host\.fqdn|kerberos\.tgt|kerberos\.tickets|hash\.(?:tgs|asrep)|http\.reachable|ldap\.authenticated)$/)) {
+      if (isTargetSuccessOutcome || proven(/^(?:ad\.domain_known|host\.fqdn|kerberos\.tgt|kerberos\.tickets|hash\.(?:tgs|asrep)|http\.reachable|ldap\.authenticated)$/)) {
         clear('blocker.name_resolution'); clear('blocker.kerberos_spn');
+      }
+      if (isTargetSuccessOutcome || proven(/^(?:foothold\.(?:windows|linux)|access\.(?:admin|system|root)|shell\.(?:tty|pty|pty_ready)|objective\.(?:local_flag|root_flag|flag))$/)) {
+        clear('blocker.missing_tool');
       }
       if (proven(/^(?:ad\.control_paths|ad\.group_joined|loot\.ntds|hash\.krbtgt|smb\.authenticated)$/)) {
         clear('blocker.acl_reauth'); clear('blocker.dcsync_denied');
@@ -1224,21 +2134,166 @@
       if (proven(/^access\.(?:system|admin)$/)) {
         clear('blocker.potato'); clear('blocker.potato_failed');
       }
-      if (proven(/^(?:shell\.(?:tty|pty)|foothold\.linux|access\.root)$/)) {
+      if (proven(/^(?:ssh\.authenticated|foothold\.linux|access\.root)$/)) {
+        clear('ssh.key_rejected', null, true);
+      }
+      if (proven(/^(?:host\.up|ports\.open|scan\.nmap\..+|foothold\.(?:windows|linux|webshell)|(?:ssh|winrm|smb|ldap|rdp|http)\.authenticated)$/)) {
+        clear('blocker.host_down', null, true);
+      }
+      if (proven(/^(?:foothold\.(?:windows|linux|webshell)|access\.(?:admin|system|root|shell)|objective\.(?:local_flag|root_flag|flag)|host\.tool_staged)$/)) {
+        clear('blocker.staging_listener_down', null, true);
+      }
+      if (proven(/^(?:(?:smb|ldap|winrm|rdp|ssh|mssql)\.authenticated|credential\.validated|foothold\.(?:windows|linux)|ad\.domain_known|ports\.open)$/)) {
+        clear('blocker.proxychains_ad_timeout', null, true);
+      }
+      if (proven(/^(?:access\.(?:admin|system|root)|foothold\.(?:linux|windows)|access\.shell)$/)) {
         clear('blocker.no_tty');
+      }
+      if (proven(/^(?:privesc\.leads|host\.local_enum|access\.(?:admin|system|root))$/)) {
+        clear('blocker.prompt_length_limit');
+      }
+      if (proven(/^host\.arch_64bit_shell$/)) {
+        clear('blocker.wow64_shell');
+        clear('host.wow64_shell');
       }
       var hasNewCracked = facts.some(function (f) {
         return f.state === 'supported' && /^credential\.(?:plaintext|password|available)$/.test(f.kind);
       });
+      if (hasNewCracked) {
+        facts = facts.filter(function (f) { return !(f && f.kind === 'blocker.cracking_exhausted'); });
+        blockers = blockers.filter(function (b) { return b !== 'blocker.cracking_exhausted'; });
+      }
       if (hasNewCracked || /\b(?:hashcat|john)\b/i.test(cmd)) {
         clear('blocker.hash_format'); clear('blocker.hashcat_env'); clear('blocker.cracking_exhausted');
+      }
+      var isAclWriteAttempt = /\bbloodyad\b[\s\S]*\b(?:add\s+(?:groupmember|genericall|dcsync|rbcd|writeowner|shadow|user|computer|acl|member)|set\s+(?:owner|password|object)|remove\s+uac)\b|\b(?:impacket-)?dacledit(?:\.py)?\b|\bowneredit(?:\.py)?\b|\brpcclient\b[\s\S]*\bsetuserinfo2?\b|\bnet\s+rpc\s+(?:group\s+addmem|password)\b/i.test(cmd);
+      var hasNonBlockerAclGrant = proven(/^(?:ad\.(?:group_joined|control_paths|domain_control)|loot\.ntds|hash\.krbtgt)$/);
+      var isAclWriteDenied = isAclWriteAttempt && !hasNonBlockerAclGrant && outcome
+        && (outcome.kind === 'authorization-denied' || outcome.kind === 'completed-negative');
+      if (isAclWriteDenied && OBOL.store && typeof OBOL.store.factSet === 'function') {
+        var fsAcl = OBOL.store.factSet(), aclChanged = false;
+        var hasPriorAclGrant = fsAcl.has('ad.group_joined') || fsAcl.has('ad.control_paths') || fsAcl.has('ad.domain_control');
+        if (!hasPriorAclGrant) {
+          var beforeAclFilterLen = facts.length;
+          facts = facts.filter(function (f) { return !(f && f.kind === 'blocker.acl_reauth'); });
+          if (facts.length < beforeAclFilterLen) added = Math.max(0, added - (beforeAclFilterLen - facts.length));
+          blockers = blockers.filter(function (b) { return b !== 'blocker.acl_reauth'; });
+        }
+        var normAclId = function (s) {
+          return String(s || '').trim().replace(/^CN=/i, '').replace(/,.*$/, '').replace(/^.*\\/, '').split('@')[0].replace(/[\s._-]+/g, ' ').trim().toLowerCase();
+        };
+        var uMatch = /(?:(?:\s|^)-u\s+|(?:\s|^)-principal\s+)(?:'([^']+)'|"([^"]+)"|(\S+))/i.exec(cmd);
+        var aclUserNorm = normAclId((uMatch && (uMatch[1] || uMatch[2] || uMatch[3])) || (resolvedContext && resolvedContext.params && (resolvedContext.params.username || resolvedContext.params.user)) || '');
+        var deniedTargetSet = Object.create(null);
+        var deniedDomainRoot = /\badd\s+dcsync\b|-rights\s+DCSync\b/i.test(cmd);
+        var isGroupSweepLoop = /\bfor\s+\w+\s+in\b[\s\S]*?\badd\s+groupmember\b/i.test(cmd);
+        if (isGroupSweepLoop) {
+          var loopM = /\bfor\s+\w+\s+in\s+([\s\S]+?)\s*;\s*do\b/i.exec(cmd);
+          if (loopM) {
+            var tokRe = /"([^"]+)"|'([^']+)'|(\S+)/g, tm;
+            while ((tm = tokRe.exec(loopM[1])) !== null) {
+              var lt = normAclId(tm[1] || tm[2] || tm[3]);
+              if (lt) deniedTargetSet[lt] = 1;
+            }
+          }
+        } else {
+          var tMatch = /\b(?:add\s+(?:groupmember|genericall|rbcd|writeowner|shadow)|set\s+(?:owner|password)|remove\s+uac)\s+(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(cmd)
+            || /(?:\s|^)-target(?:-dn)?\s+(?:'([^']+)'|"([^"]+)"|(\S+))/i.exec(cmd);
+          if (tMatch) {
+            var rawT = tMatch[1] || tMatch[2] || tMatch[3] || '';
+            if (/^DC=/i.test(rawT)) deniedDomainRoot = true;
+            var nt = normAclId(rawT);
+            if (nt) deniedTargetSet[nt] = 1;
+          }
+        }
+        var isDeniedTgt = function (raw) {
+          var s = String(raw || '').trim();
+          if (!s) return false;
+          if (deniedDomainRoot && (/^the domain object$/i.test(s) || /^DC=/i.test(s))) return true;
+          var ns = normAclId(s);
+          return !!(ns && deniedTargetSet[ns]);
+        };
+        var parserCommon = OBOL._parserCommon;
+        fsAcl.facts = fsAcl.facts.filter(function (f) {
+          if (!f || f.state !== 'supported') return true;
+          if (!hasPriorAclGrant && f.kind === 'blocker.acl_reauth' && f.scope === scope) {
+            aclChanged = true;
+            return false;
+          }
+          var fv = f.value || {};
+          if (f.kind === 'ad.acl_lead') {
+            var fpNorm = normAclId(fv.principal || fv.from || fv.user || '');
+            if (parserCommon && parserCommon._isBuiltinPrivilegedAclTrustee && fv.principal && parserCommon._isBuiltinPrivilegedAclTrustee(fv.principal, { facts: fsAcl.facts })) {
+              aclChanged = true;
+              return false;
+            }
+            var hasLeadTargets = !!(fv.target || fv.to || fv.object || (Array.isArray(fv.targets) && fv.targets.length));
+            var isGenericDaclLead = !fpNorm && !hasLeadTargets && (fv.tool === 'nxc' || /\bdaclread\b/i.test(String(fv.detail || fv.method || f.source || '')) || f.source !== 'bloodhound ingest');
+            if (isGenericDaclLead) {
+              aclChanged = true;
+              return false;
+            }
+            if (fpNorm && (!aclUserNorm || fpNorm !== aclUserNorm)) return true;
+            if (!fpNorm && f.source === 'bloodhound ingest' && !Object.keys(deniedTargetSet).length && !deniedDomainRoot) return true;
+            if (isGroupSweepLoop) {
+              var rList = Array.isArray(fv.rights) ? fv.rights : (fv.right ? [fv.right] : (fv.edge ? [fv.edge] : []));
+              var isGrpRight = !rList.length || rList.some(function (r) { return /^(?:GenericAll|GenericWrite|WriteProperty|WriteMember|Self|AddMember|AddSelf|AllExtendedRights|WriteDacl|Owns|WriteOwner)$/i.test(String(r || '')); });
+              if (isGrpRight && !Object.keys(deniedTargetSet).length) { aclChanged = true; return false; }
+            }
+            if (Array.isArray(fv.targets) && fv.targets.length) {
+              var rem = fv.targets.filter(function (t) { return !isDeniedTgt(t); });
+              if (rem.length !== fv.targets.length) {
+                aclChanged = true;
+                if (!rem.length) return false;
+                f.value = Object.assign({}, fv, { targets: rem, target: rem[0] });
+              }
+              return true;
+            }
+            if (isDeniedTgt(fv.target || fv.to || fv.object || '')) {
+              aclChanged = true;
+              return false;
+            }
+          } else if (f.kind === 'ad.attack_paths' && Array.isArray(fv.path) && fv.path.length) {
+            var p0 = normAclId(fv.path[0] && fv.path[0].from);
+            if (p0 && (!aclUserNorm || p0 !== aclUserNorm)) return true;
+            var nonMemHops = fv.path.filter(function (h) { return h && !/^memberof$/i.test(String(h.edge || '')); });
+            var hFirst = nonMemHops[0];
+            if (hFirst && (isDeniedTgt(hFirst.to) || (deniedDomainRoot && !proven(/^ad\.group_joined$/) && /^domain$/i.test(String(hFirst.to_kind || ''))))) {
+              aclChanged = true;
+              return false;
+            }
+          }
+          return true;
+        });
+        if (aclChanged) OBOL.store.setFacts(fsAcl, 'retract');
+        if ((inferredActId === 'bloodyad-acl' || inferredActId === 'ad-acl-abuse') && outcome && outcome.conclusive) {
+          var domScopeStr = resolvedContext && resolvedContext.targetDomain ? ('domain:' + resolvedContext.targetDomain.toLowerCase()) : '';
+          var remAclLeads = fsAcl.facts.some(function (f) {
+            if (!f || f.state !== 'supported') return false;
+            if (f.kind !== 'ad.acl_lead' && f.kind !== 'ad.control_paths' && f.kind !== 'ad.attack_paths') return false;
+            return !f.scope || f.scope === scope || (domScopeStr && f.scope === domScopeStr) || /^host:target$|^domain:domain$/i.test(f.scope);
+          });
+          var engForAcl = OBOL.store.active();
+          var writableAlreadyDone = inferredActId === 'ad-acl-abuse' || !!(engForAcl && Array.isArray(engForAcl.activities) && engForAcl.activities.some(function (pa) {
+            if (!pa || !pa.outcome || !pa.outcome.conclusive) return false;
+            if ((pa.action_id || pa.actionId) !== 'bloodyad-acl') return false;
+            var paTgt = pa.target || (/^host:/.test(pa.scope || '') ? pa.scope.slice(5) : '');
+            if (scopeIp && paTgt && paTgt !== scopeIp) return false;
+            var paCmd = String(pa.command || pa.dispatch || '');
+            return /\bbloodyad\b[\s\S]*\bget\s+writable\b/i.test(paCmd) && (pa.outcome.kind === 'completed-negative' || pa.outcome.retireMove === true);
+          }));
+          if (!remAclLeads && writableAlreadyDone) {
+            outcome.retireMove = true;
+          }
+        }
       }
     }
 
     var CAP = 48000;
+    var HALF_CAP = 24000;
     var lines = trimmedText.split(/\r?\n/).length;
     var stored = trimmedText.length > CAP
-      ? (trimmedText.slice(0, CAP) + '\n... [truncated, ' + (trimmedText.length - CAP) + ' more chars, ' + lines + ' lines total]')
+      ? (trimmedText.slice(0, HALF_CAP) + '\n... [middle truncated: ' + (trimmedText.length - CAP) + ' omitted chars, ' + lines + ' lines total] ...\n' + trimmedText.slice(trimmedText.length - HALF_CAP))
       : trimmedText;
     OBOL.store.update(function (e) {
       e.activities = e.activities || [];
@@ -1257,27 +2312,96 @@
           });
           e.ui = e.ui || {};
           e.ui.credentialNotice = {target:scopeIp,ids:discovered.map(function (c) { return c.id; })};
-          var isCredEscalationMove = /^(?:crack-|dump-secrets$|adcs-esc$|cert-authenticate$|lsass-dump-onbox$|gpp-passwords$|laps-read$|gmsa-read$|dpapi-secrets$|own-domain-pth$|acl-password-reset$|bloodyad-acl$)/.test(inferredActId || '')
+          var isCredEscalationMove = /^(?:crack-|dump-secrets$|adcs-esc$|cert-authenticate$|lsass-dump-onbox$|gpp-passwords$|laps-read$|gmsa-read$|dpapi-secrets$|own-domain-pth$|acl-password-reset$)/.test(inferredActId || '')
+            || (inferredActId === 'bloodyad-acl' && /\bbloodyad\b[\s\S]*\bset\s+password\b/i.test(dispatchCmd || cmd || ''))
             || /^\s*(?:hashcat|john|gpp-decrypt|secretsdump(?:\.py)?|impacket-secretsdump|impacket-Get-GPPPassword|certipy(?:-ad)?)\b|(?:-M\s+(?:gpp_password|gpp_autologin|lsassy|ntds|dcsync|laps|gmsa)|--ntds|--sam|--lsa)\b/i.test(dispatchCmd || cmd || '');
           var holdsAdmin = existingFs && existingFs.has && (existingFs.has('access.admin') || existingFs.has('access.system') || existingFs.has('access.root'));
-          if (!opts.fromSession && isCredEscalationMove && !holdsAdmin && OBOL.context.pin(e) === undefined
+          var curSelectedId = OBOL.context.selectedId ? OBOL.context.selectedId(e, scopeIp) : null;
+          var curSelectedCred = curSelectedId ? OBOL.context.credentials(e).filter(function (c) { return c.id === curSelectedId; })[0] : null;
+          var curHasProvenShellOnScope = !!(curSelectedCred && existingFs && Array.isArray(existingFs.facts) && existingFs.facts.some(function (f) {
+            if (!f || f.state !== 'supported' || f.scope !== scope) return false;
+            if (!/^(?:(?:ssh|winrm|rdp|mssql)\.authenticated|foothold\.(?:linux|windows))$/.test(f.kind)) return false;
+            var fv = f.value || {};
+            var fu = String(fv.user || fv.principal || fv.username || fv.identity || '').toLowerCase().replace(/^.*\\/, '').split('@')[0];
+            return (fv.credentialId && fv.credentialId === curSelectedCred.id)
+              || (fu && fu === String(curSelectedCred.user || '').toLowerCase().replace(/^.*\\/, '').split('@')[0]);
+          }));
+          var curHasProvenAuthOnScope = curHasProvenShellOnScope || !!(curSelectedCred && existingFs && Array.isArray(existingFs.facts) && existingFs.facts.some(function (f) {
+            if (!f || f.state !== 'supported') return false;
+            var sameAuthScope = f.scope === scope || (resolvedContext.targetDomain && f.scope === ('domain:' + resolvedContext.targetDomain.toLowerCase()));
+            if (!sameAuthScope) return false;
+            if (!/^(?:credential\.validated|(?:smb|ldap|winrm|rdp|ssh|mssql)\.authenticated)$/.test(f.kind)) return false;
+            var fv = f.value || {};
+            var fu = String(fv.user || fv.principal || fv.username || fv.identity || '').toLowerCase().replace(/^.*\\/, '').split('@')[0];
+            return (fv.credentialId && fv.credentialId === curSelectedCred.id)
+              || (fu && fu === String(curSelectedCred.user || '').toLowerCase().replace(/^.*\\/, '').split('@')[0]);
+          }));
+          var nextIsHeuristicGlobalBind = !!(discovered[0] && discovered[0].method === 'global-entity-bind');
+          var nextIsProvenAdminOrRoot = /^(?:administrator|admin|root|krbtgt)$/i.test(String((discovered[0] && discovered[0].user) || '').replace(/^.*\\/, ''))
+            && facts.some(function (f) {
+              return f && f.state === 'supported' && f.scope === scope
+                && /^(?:credential\.validated|(?:smb|winrm|rdp|ssh|ldap|mssql)\.authenticated|access\.(?:admin|system|root))$/.test(f.kind);
+            });
+          if (!opts.fromSession && isCredEscalationMove && !holdsAdmin
+            && (!curHasProvenShellOnScope || nextIsProvenAdminOrRoot)
+            && !(curHasProvenAuthOnScope && nextIsHeuristicGlobalBind && !nextIsProvenAdminOrRoot)
+            && OBOL.context.pin(e) === undefined
             && !((e.contextSelections || {}).anonymousByTarget || {})[scopeIp]) {
             OBOL.context.select(e, discovered[0].id, scopeIp);
+          }
+        }
+        var hasCreatedTempLocalAdmin = scopeIp && facts.some(function (f) {
+          return f && f.state === 'supported' && f.scope === scope && f.value
+            && (f.value.method === 'local-admin-create'
+              || f.value.source === 'backdoor-created'
+              || f.value.via === 'backdoor-account');
+        });
+        var hasNewLocalAdminOrGrant = hasCreatedTempLocalAdmin || (scopeIp && facts.some(function (f) {
+          if (!f || f.state !== 'supported' || f.scope !== scope || !f.value) return false;
+          return f.value.authorizationProof === 'net-localgroup-administrators'
+            || f.value.localgroupAdded === true;
+        }));
+        if ((!opts.fromSession || opts.source === 'quickpaste' || opts.source === 'paste') && hasNewLocalAdminOrGrant
+          && OBOL.context.pin(e) === undefined
+          && typeof OBOL.context.bestHostCredentialId === 'function'
+          && !((e.contextSelections || {}).manualByTarget || {})[scopeIp]
+          && (hasCreatedTempLocalAdmin || !((e.contextSelections || {}).anonymousByTarget || {})[scopeIp])) {
+          var bestHostAdmId = OBOL.context.bestHostCredentialId(e, scopeIp, { minTier: 'admin-or-local-create' });
+          var curHostSelId = OBOL.context.selectedId ? OBOL.context.selectedId(e, scopeIp) : null;
+          if (bestHostAdmId && (hasCreatedTempLocalAdmin || bestHostAdmId !== curHostSelId)) {
+            OBOL.context.select(e, bestHostAdmId, scopeIp);
+          } else if (bestHostAdmId && e.params && scopeIp === (e.activeTarget || e.params.target || '').trim() && e.params.credentialId !== bestHostAdmId && typeof OBOL.context.applySelection === 'function') {
+            OBOL.context.applySelection(e, scopeIp);
           }
         }
       }
       // `command` stays the honest lineage (may be empty for an attached file); `dispatch` is the widened
       // routing label obol recovered from the content - the coach's "already run" check reads it so an
       // ATTACHED dump (no typed command) still marks the command that produced it ran.
+      var actTargetSet = {}, actTargets = [];
+      function addActTgt(ip) {
+        if (ip && _isRoutableIp(ip) && ip !== params.lhost && !actTargetSet[ip]) { actTargetSet[ip] = true; actTargets.push(ip); }
+      }
+      if (scopeIp) addActTgt(scopeIp);
+      progressFacts.forEach(function (pf) {
+        if (pf && pf.scope && pf.scope.indexOf('host:') === 0 && pf.scope !== 'host:target') addActTgt(pf.scope.slice(5));
+      });
       e.activities.unshift({ at: opts.at || Date.now(), command: cmd, dispatch: (dispatchCmd !== cmd ? dispatchCmd : ''),
         sequenceCommands: sequenceCommands.length > 1 ? sequenceCommands : undefined,
         source: opts.source || 'paste', tool: (extractTool(cmd) || 'paste'),
-        target: scopeIp || params.target || '', scope: scope, file: opts.fileName || '', action_id: inferredActId || '',
+        target: scopeIp || params.target || '', targets: actTargets.length ? actTargets : undefined, scope: scope, file: opts.fileName || '', action_id: inferredActId || '',
         produced: facts.map(function (f) { return f.kind; }), addedCount: added, epoch: epoch, blockers: blockers,
         parseError: parseError, parseDiagnostics: (res && res.diagnostics) || [], outcome: outcome, context: contextSnapshot, routing: routing,
         stdout: stored, sample: trimmedText.slice(0, 400) });
+      var portEventAt = opts.at != null ? opts.at : (rawSegs.length === 1 && rawSegs[0] && rawSegs[0].ts ? rawSegs[0].ts : undefined);
+      if (OBOL.ports && OBOL.ports.reconcileFromIngest) {
+        OBOL.ports.reconcileFromIngest(e, facts, cmd || dispatchCmd, trimmedText, scopeIp || params.target || '', {
+          at: portEventAt,
+          fromHistory: Boolean(opts.fromSession)
+        });
+      }
     }, progressFacts.length > 0 ? 'activity' : 'activity-only');
-    var recognized = recognizesTool(cmd, trimmedText);
+    var recognized = recognizesTool(cmd, trimmedText) || /===\s*OBOL KALI PORTS\s*===/i.test(trimmedText);
     var looksErr = looksLikeError(trimmedText);
     var localFlagSkipped = false;
     if ((inferredActId === 'flag-hunt-windows' || inferredActId === 'flag-hunt-linux'
@@ -1338,6 +2462,16 @@
   var _CRUISE_MARK = /^\s*(?:(?:SMB|WINRM|SSH|LDAP|WMI|MSSQL|RDP|FTP)\s+\S+\s+\d+\s+\S+\s+)?={3,}\s*OBOL STEP\s+\d+:\s*(\S.*?)\s*={3,}\s*$/;
   var _NXC_BANNER_HEAD = /^\s*(?:SMB|WINRM|SSH|LDAP|WMI|MSSQL|RDP|FTP)\s+\S+\s+\d+\s+\S+\s+\[[*+]\]/;
   var _TS_RE = /\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/;          // a prompt timestamp -> epoch ms
+  var _EXIT_STAMP_RE = /\[exit:(\d+)\]/i;
+  function _extractStampExitCode(line) {
+    var clean = _stripAnsi(String(line || '')).trim();
+    if (!clean) return null;
+    if (!(_TS_RE.test(clean) || /\[(?:tun|tap|wg|eth|wlan|vpn)\d*:[^\]]+\]/i.test(clean) || /^\s*\[exit:\d+\]\s*$/i.test(clean))) return null;
+    var m = _EXIT_STAMP_RE.exec(clean);
+    if (!m) return null;
+    var rc = Number(m[1]);
+    return isNaN(rc) ? null : rc;
+  }
   function _ts(line) {
     var m = _TS_RE.exec(line || ''); if (!m) return null;
     var t = Date.parse(m[1] + 'T' + m[2] + 'Z'); return isNaN(t) ? null : t;
@@ -1345,14 +2479,29 @@
   // Segment one capture into [{command, stdout, ts}], newest-of-the-block timestamp carried from its prompt
   // (or the line just above it, where the Kali prompt prints the time). Heredocs (cat > f <<'EOF' ... EOF)
   // are swallowed into their command's block so their body is not mistaken for more commands.
+  var _GLUED_FLAG_PROMPT_LINE_RE = /^(\s*(?:[0-9a-fA-F]{32}|(?:HTB|FLAG|THM|OSCP|PG|CTF)\{[^}\r\n]{3,}\}))((?:(?:\x1b\[[0-9;]*[A-Za-z])*\s*(?:\([^)\r\n]+\)\s*)?(?:\x1b\[[0-9;]*[A-Za-z])*\[?[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+(?:\x1b\[[0-9;]*[A-Za-z])*(?::[^\r\n#$%\]]*|\s+[^\r\n#$%\]]*)?\]?(?:\x1b\[[0-9;]*[A-Za-z])*\s*[#$%]|(?:PS\s+)?[A-Za-z]:\\[^\r\n>]*>).*|[#$]\s*)$/;
+  function _splitGluedFlagPrompts(rawLines) {
+    var out = [];
+    for (var i = 0; i < rawLines.length; i++) {
+      var m = _GLUED_FLAG_PROMPT_LINE_RE.exec(rawLines[i]);
+      if (m) {
+        out.push(m[1]);
+        out.push(m[2]);
+      } else {
+        out.push(rawLines[i]);
+      }
+    }
+    return out;
+  }
   function splitSession(text) {
-    var lines = _joinWrappedPromptLines(String(text || '').split(/\r?\n/)), segs = [], cur = null, prev = '', prev2 = '', heredoc = null, preBanners = [];
+    text = _unwrapSpacePaddedConsole(String(text || ''));
+    var lines = _joinWrappedPromptLines(_splitGluedFlagPrompts(text.split(/\r?\n/))), segs = [], cur = null, prev = '', prev2 = '', heredoc = null, preBanners = [];
     var hasCruiseMarks = /={3,}\s*OBOL STEP\s+\d+:/i.test(text);
     var startIdx = 0;
     if (!hasCruiseMarks) {
       var captionedLead = _findCaptionedLeadCommand(lines);
       if (captionedLead) {
-        cur = { command: captionedLead.command, promptLine: '', followPrompt: '', stdout: [], ts: null };
+        cur = { command: captionedLead.command, promptLine: '', followPrompt: '', stdout: [], ts: null, exitCode: null };
         startIdx = captionedLead.lineIdx + 1;
       } else {
         for (var li0 = 0; li0 < lines.length && li0 < 12; li0++) {
@@ -1368,7 +2517,7 @@
               }
             }
             if (hasLaterTargetP) {
-              cur = { command: cl0, promptLine: '', followPrompt: '', stdout: [], ts: null };
+              cur = { command: cl0, promptLine: '', followPrompt: '', stdout: [], ts: null, exitCode: null };
               startIdx = li0 + 1;
             }
           }
@@ -1379,7 +2528,15 @@
     for (var i = startIdx; i < lines.length; i++) {
       var raw = lines[i];
       var clean = _stripAnsi(raw);
-      if (heredoc !== null) { if (cur) cur.stdout.push(raw); if (clean.trim() === heredoc) heredoc = null; prev2 = prev; prev = clean; continue; }
+      if (heredoc !== null) {
+        if (/^\s*(?:\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\b[^\]]*\]|[┌╭]──\([\w.-]+[@㉿][\w.-]+\)-\[)/.test(clean)) {
+          heredoc = null;
+        } else {
+          if (cur) cur.stdout.push(raw);
+          if (clean.trim() === heredoc) heredoc = null;
+          prev2 = prev; prev = clean; continue;
+        }
+      }
       if (hasCruiseMarks && /^\s*`{3,}[a-zA-Z0-9_-]*\s*$/.test(clean)) {
         if (cur) { segs.push(cur); cur = null; }
         prev2 = prev; prev = clean; continue;
@@ -1398,6 +2555,16 @@
       if (hasCruiseMarks && !cur) { prev2 = prev; prev = clean; continue; }
       if (!cur && _NXC_BANNER_HEAD.test(clean)) preBanners.push(raw);
       var cmd = _promptCmd(clean);
+      if (cmd == null) {
+        var akm = /^\s*-\s*([#$])\s+(\S.*)$/.exec(clean);
+        if (akm) {
+          var akBody = akm[2].trim();
+          var akFt = firstToolToken(akBody);
+          if (/^\s*[-┌╭]*\([\w.-]+[@㉿][\w.-]+\)-\[/.test(prev) || TOOL_HINTS[akFt] || TOOL_HEAD.test(akBody)) {
+            cmd = akBody;
+          }
+        }
+      }
       // A bare "$ cmd" / "# cmd" is a weak signal - tool output is full of lines that start with "# "
       // (config/comment dumps, "# Nmap 7.94 scan initiated...") or "$ " - so accept one only when what
       // follows leads with a lowercase CLI tool obol knows (and is not a prose/comment word after '#').
@@ -1412,6 +2579,9 @@
         }
       }
       if (cmd != null) {
+        var mqSeg = _consumeMultilineQuotedCommand(cmd, lines, i, function (ln) { return ln; });
+        cmd = mqSeg.cmd;
+        i = mqSeg.endIdx;
         if (cur && cur.isCruiseStep && cur.stdout.length === 0) {
           cur.command = cmd;
           cur.promptLine = raw;
@@ -1423,9 +2593,13 @@
           var fp = _stripPromptPrefixOnly(raw);
           if (fp && !cur.followPrompt) cur.followPrompt = fp;
         }
-        if (cur) segs.push(cur);
+        if (cur) {
+          var nextInlineRc = _extractStampExitCode(clean);
+          if (cur.exitCode === null && nextInlineRc !== null) cur.exitCode = nextInlineRc;
+          segs.push(cur);
+        }
         // the stamp may be inline on the prompt (Kali), or on a stamp line 1-2 rows above (obol's precmd tweak)
-        cur = { command: cmd, promptLine: raw, followPrompt: '', stdout: [], ts: _ts(clean) || _ts(prev) || _ts(prev2) };
+        cur = { command: cmd, promptLine: raw, followPrompt: '', stdout: [], ts: _ts(clean) || _ts(prev) || _ts(prev2), exitCode: null };
         var hd = /<<-?\s*['"]?([A-Za-z_][\w]*)['"]?/.exec(cmd); if (hd) heredoc = hd[1];
       } else if (cur) {
         if (_EMPTY_TARGET_OR_REPL_PROMPT_RE.test(clean)) {
@@ -1433,12 +2607,28 @@
         } else {
           cur.stdout.push(raw);
         }
+      } else if (/Listening for reverse shells on|\[New Reverse Shell\]|got reverse shell from|\.penelope\/sessions\/|connect to \[[^\]]+\] from|(?:Ncat:\s*)?Connection (?:received )?(?:from|on)\b|(?:\[\+\]|\[\*\]|\[\d{2}:\d{2}:\d{2}\])\s*(?:received|got|accepted)\s+connection\s+from|\bsocat\[\d+\][^\r\n]*\b(?:listening on|accepting connection)|\bListening on (?:\[any\]|0\.0\.0\.0|::)|\[\*\]\s*(?:Meterpreter|Command shell) session \d+ opened/i.test(clean)) {
+        cur = { command: '', promptLine: '', followPrompt: '', stdout: [raw], ts: _ts(clean) || _ts(prev) || _ts(prev2), exitCode: null };
       }
       prev2 = prev; prev = clean;
     }
     if (cur) segs.push(cur);
     return segs.map(function (s) {
-      var outLines = s.stdout.slice(); while (outLines.length > 0 && /^\s*(?:[┌╭]──|\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}[^\r\n]*\]\s*$|[└╰]─\s*[#$%>]\s*$)/.test(_stripAnsi(outLines[outLines.length - 1]))) { outLines.pop(); } var seg = { command: s.command, stdout: outLines.join('\n').replace(/^\n+|\n+$/g, ''), ts: s.ts };
+      var outLines = s.stdout.slice();
+      var segExitCode = (typeof s.exitCode === 'number') ? s.exitCode : null;
+      while (outLines.length > 0) {
+        var tailClean = _stripAnsi(outLines[outLines.length - 1]);
+        if (!tailClean.trim()) { outLines.pop(); continue; }
+        if (/^\s*(?:[┌╭]──|-\([\w.-]+[@㉿][\w.-]+\)-\[|\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}[^\r\n]*\]\s*$|(?:[└╰]─|-\s*)\s*[#$%>]\s*$)/.test(tailClean)) {
+          var tailRc = _extractStampExitCode(tailClean);
+          if (segExitCode === null && tailRc !== null) segExitCode = tailRc;
+          outLines.pop();
+          continue;
+        }
+        break;
+      }
+      var seg = { command: s.command, stdout: outLines.join('\n').replace(/^\n+|\n+$/g, ''), ts: s.ts };
+      if (segExitCode !== null) seg.exitCode = segExitCode;
       if (s.actionId) seg.actionId = s.actionId;
       if (s.promptLine) Object.defineProperty(seg, 'promptLine', { value: s.promptLine, enumerable: false });
       if (s.followPrompt) Object.defineProperty(seg, 'followPrompt', { value: s.followPrompt, enumerable: false });
@@ -1450,6 +2640,7 @@
   // you actually escalated with, rather than hardcoding "Administrator" or guessing at the first credential.
   function credFromCommand(cmd) {
     cmd = String(cmd || '');
+    if (/^\s*(?:sudo\s+|proxychains4?\s+(?:-q\s+)?)*(?:nmap|masscan|rustscan|ssh|scp|sftp|nc|ncat|netcat|chisel|plink|socat)\b/i.test(cmd)) return null;
     var u = /(?:^|\s)-u\s+'([^']*)'|(?:^|\s)-u\s+"([^"]*)"|(?:^|\s)-u\s+(\S+)/.exec(cmd);
     var user = u ? (u[1] !== undefined ? u[1] : (u[2] !== undefined ? u[2] : u[3])) : '';
     if (!user || user === "''" || user === '""') return null;   // an empty (null-session) user is not a credential
@@ -1458,7 +2649,7 @@
     var d = /(?:^|\s)-d\s+'([^']*)'|(?:^|\s)-d\s+"([^"]*)"|(?:^|\s)-d\s+(\S+)/.exec(cmd);
     var out = { user: user };
     if (h) { var hh = h[1]; out.nthash = hh.indexOf(':') >= 0 ? hh.split(':').pop() : hh; }
-    else if (p) { var pw = p[1] !== undefined ? p[1] : (p[2] !== undefined ? p[2] : p[3]); if (pw === '' ) return null; out.password = pw; }
+    else if (p) { var pw = p[1] !== undefined ? p[1] : (p[2] !== undefined ? p[2] : p[3]); if (pw === '' || /^\d+(?:[,-]\d+)+$/.test(pw)) return null; out.password = pw; }
     else return null;                                            // -u with no secret is not usable
     if (d) { var dm = d[1] !== undefined ? d[1] : (d[2] !== undefined ? d[2] : d[3]); if (dm) out.domain = dm; }
     return out;
@@ -1511,7 +2702,7 @@
       if (!f || f.state !== SUP) return;
       if ((f.kind === 'host.hostname' || f.kind === 'host.fqdn') && String(f.scope).indexOf('host:') === 0) {
         var ip = f.scope.slice(5), v = f.value || {}, name = String(v.name || v.hostname || v.fqdn || '').split('.')[0].toLowerCase();
-        if (name && _isRoutableIp(ip)) nameToIp[name] = ip;
+        if (name && !_GENERIC_HOST_LABELS[name] && _isRoutableIp(ip)) nameToIp[name] = ip;
       }
     });
     var removed = 0;
@@ -1600,32 +2791,112 @@
       if (!segs.length && String(t || '').trim()) segs = [{ command: '', stdout: t, ts: null }];
       segs.forEach(function (s, li) {
         if (s.ts == null) s.ts = carry; else carry = s.ts;
-        all.push({ command: s.command, actionId: s.actionId || '', promptLine: s.promptLine || '', followPrompt: s.followPrompt || '', stdout: s.stdout, ts: s.ts, ord: fi * 100000 + li });
+        all.push({ command: s.command, actionId: s.actionId || '', promptLine: s.promptLine || '', followPrompt: s.followPrompt || '', stdout: s.stdout, ts: s.ts, exitCode: typeof s.exitCode === 'number' ? s.exitCode : undefined, ord: fi * 100000 + li });
       });
     });
     // Every address that belongs to the OPERATOR's Kali box - the engagement's configured VM IP, the LHOST,
-    // every [tun0:...] prompt stamp, and every interface-dump address - so none is ever taken for a target.
-    var self = selfIps(texts, all, lhost);
+    // every [tun0:...] prompt stamp, and every Kali-side interface-dump address - so none is ever taken for a target.
+    var self = selfIps(texts, all, lhost, known);
     var selfSet = {}; self.forEach(function (ip) { selfSet[ip] = 1; });
     // chronological where timestamps exist; stable on original order otherwise
     all.sort(function (a, b) { var at = a.ts == null ? a.ord : a.ts, bt = b.ts == null ? b.ord : b.ts; return at === bt ? a.ord - b.ord : at - bt; });
     var seen = {}, ranTools = {}, hosts = {}, imported = 0, dupes = 0, added = 0, first = null;
+    var sessionState = { evilWinrmTarget: '', winShellTarget: '', nixShellTarget: '', lastShellTarget: '', lastActiveTarget: '' };
     var allFacts = [], allBlockers = [], outcomes = [], anyRecognized = false, allLooksErr = true, lastEpoch = 'anon', totalLines = 0;
     all.forEach(function (s) {
       // Compare the complete observation, including its routed target, before deduplicating.
-      var segPromptMeta = (s.promptLine && OBOL.inference && OBOL.inference.extractPromptTelemetry)
-        ? OBOL.inference.extractPromptTelemetry(s.promptLine + '\n' + (s.stdout || ''), { target: params.target || '', context: { params: params } })
+      var cleanPromptLn = _stripAnsi(s.promptLine || '');
+      var cleanStdoutStr = _stripAnsi(s.stdout || '');
+      var cleanCmdTrim = String(s.command || '').trim();
+      var segPromptProbe = s.promptLine ? (s.promptLine + '\n' + (s.stdout || '')) : (s.stdout || '');
+      var segPromptMeta = ((s.promptLine || _EMPTY_TARGET_OR_REPL_PROMPT_RE.test(cleanStdoutStr.trim())) && OBOL.inference && OBOL.inference.extractPromptTelemetry)
+        ? OBOL.inference.extractPromptTelemetry(segPromptProbe, { target: sessionState.lastActiveTarget || params.target || '', context: { params: params } })
         : null;
-      var segIsLocalShell = !!(segPromptMeta && segPromptMeta.locus === 'local' && !/\b(?:ssh|evil-winrm|wmiexec|psexec|smbexec|atexec|dcomexec|xfreerdp|rdesktop)\b/i.test(s.command));
-      var tip = fixed || (segIsLocalShell ? (params.target || detectTarget(s.command, s.stdout, { lhost: lhost, known: known, self: self }) || '') : (detectTarget(s.command, s.stdout, { lhost: lhost, known: known, self: self }) || params.target || ''));
+      var isEvilWinrmPrompt = /^\s*\*?Evil-WinRM\*?\s+PS\b/i.test(cleanPromptLn);
+      var isWinPrompt = !isEvilWinrmPrompt && /^\s*(?:PS(?:\s+[A-Za-z]:[^>\r\n]*)?>|[A-Za-z]:\\)|^\s*(?:[A-Za-z0-9_.-]+\\)?[A-Za-z0-9_.$-]+@[A-Za-z0-9_.-]+\s+[A-Za-z]:\\/i.test(cleanPromptLn);
+      var segIsBareRemoteShell = !!(sessionState.lastShellTarget && s.promptLine && _BARE_PROMPT.test(cleanPromptLn)
+        && (!segPromptMeta || segPromptMeta.locus !== 'remote')
+        && !/\b(?:nmap|masscan|rustscan|nxc|netexec|crackmapexec|evil-winrm|impacket-|bloodhound|certipy|bloodyad|penelope|pwncat)\b/i.test(s.command));
+      var segIsLocalShell = isEvilWinrmPrompt || isWinPrompt || segIsBareRemoteShell
+        || !!(segPromptMeta && segPromptMeta.locus === 'local' && !/\b(?:ssh|evil-winrm|wmiexec|psexec|smbexec|atexec|dcomexec|xfreerdp|rdesktop)\b/i.test(s.command));
+      var segSelfHost = _detectSelfHostTarget(s.command, s.stdout, s.promptLine || '', segPromptMeta, eng, { known: known, lhost: lhost, self: self });
+      var segExactCopy = s.command ? _matchCopiedCommand(s.command, { selfHostTarget: segSelfHost, scopeTarget: fixed, fromSession: true }) : null;
+      var tip;
+      if (segIsLocalShell) {
+        var stickyShellTarget = isEvilWinrmPrompt
+          ? (sessionState.evilWinrmTarget || sessionState.winShellTarget || sessionState.lastShellTarget)
+          : (isWinPrompt
+            ? (sessionState.winShellTarget || sessionState.evilWinrmTarget || sessionState.lastShellTarget)
+            : (sessionState.nixShellTarget || sessionState.lastShellTarget));
+        tip = fixed || segSelfHost || stickyShellTarget || (segExactCopy && segExactCopy.target) || detectTarget(s.command, s.stdout, { lhost: lhost, known: known, self: self }) || sessionState.lastActiveTarget || params.target || '';
+        if (segSelfHost) {
+          if (isEvilWinrmPrompt) sessionState.evilWinrmTarget = segSelfHost;
+          else if (isWinPrompt) sessionState.winShellTarget = segSelfHost;
+          else sessionState.nixShellTarget = segSelfHost;
+          sessionState.lastShellTarget = segSelfHost;
+        }
+        var isShellExit = /^(?:exit|logout|quit)$/i.test(cleanCmdTrim);
+        if (isShellExit || /\bInfo:\s*Exiting with code\b/i.test(cleanStdoutStr)) {
+          if (isEvilWinrmPrompt) {
+            if (sessionState.lastShellTarget === sessionState.evilWinrmTarget) sessionState.lastShellTarget = sessionState.winShellTarget || sessionState.nixShellTarget || '';
+            sessionState.evilWinrmTarget = '';
+          } else if (isWinPrompt) {
+            if (sessionState.lastShellTarget === sessionState.winShellTarget) sessionState.lastShellTarget = sessionState.evilWinrmTarget || sessionState.nixShellTarget || '';
+            sessionState.winShellTarget = '';
+          } else {
+            if (sessionState.lastShellTarget === sessionState.nixShellTarget) sessionState.lastShellTarget = sessionState.evilWinrmTarget || sessionState.winShellTarget || '';
+            sessionState.nixShellTarget = '';
+          }
+        }
+      } else {
+        var inboundPeer = _inboundListenerPeerIp(s.command, s.stdout, { lhost: lhost, known: known, self: self });
+        var explicitCmdOrOutTarget = inboundPeer || detectTarget(s.command, s.stdout, { lhost: lhost, known: known, self: self });
+        tip = fixed || explicitCmdOrOutTarget || segSelfHost || (segExactCopy && segExactCopy.target) || sessionState.lastActiveTarget || params.target || '';
+        var launchedPeer = inboundPeer || _remoteShellPeerTarget(s.command, s.stdout, { lhost: lhost, known: known, self: self });
+        if (launchedPeer) {
+          var combinedLaunchOut = cleanStdoutStr + '\n' + _stripAnsi(s.followPrompt || '');
+          var launchFailed = /\b(?:STATUS_LOGON_FAILURE|STATUS_ACCESS_DENIED|Permission denied|Connection refused|Connection timed out|No route to host|Error:\s*An error of type)\b/i.test(combinedLaunchOut)
+            && !/\*Evil-WinRM\*|Microsoft Windows \[Version|uid=\d+\(|connect to \[[^\]]+\] from|Connection received on/i.test(combinedLaunchOut);
+          if (!launchFailed) {
+            if (/\bevil-winrm\b/i.test(cleanCmdTrim) || /\*Evil-WinRM\*/i.test(combinedLaunchOut)) {
+              sessionState.evilWinrmTarget = launchedPeer;
+              sessionState.lastShellTarget = launchedPeer;
+            } else if (/\b(?:wmiexec|psexec|smbexec|dcomexec|winrs)\b/i.test(cleanCmdTrim) || /Microsoft Windows \[Version|^\s*(?:PS\s+)?[A-Za-z]:\\/im.test(combinedLaunchOut)) {
+              sessionState.winShellTarget = launchedPeer;
+              sessionState.lastShellTarget = launchedPeer;
+            } else {
+              sessionState.nixShellTarget = launchedPeer;
+              sessionState.lastShellTarget = launchedPeer;
+            }
+          }
+        }
+      }
+      var segCmdEff = s.command;
+      var segActEff = s.actionId || undefined;
+      var segLocusEff = undefined;
+      if (!segCmdEff && opts.fallbackCommand && _isBoundStepCompat(opts.fallbackCommand, opts.fallbackActionId, s.stdout)) {
+        segCmdEff = opts.fallbackCommand;
+        if (opts.fallbackActionId && !segActEff) segActEff = opts.fallbackActionId;
+        if (opts.fallbackLocus) segLocusEff = opts.fallbackLocus;
+      } else if (segCmdEff && !segActEff && opts.fallbackActionId === 'validate-credential'
+        && (_isBatchValidateCmd(segCmdEff)
+          || (_isSingleNxcValidateCmd(segCmdEff) && opts.fallbackCommand && _batchContainsSegment(opts.fallbackCommand, segCmdEff)))) {
+        segActEff = 'validate-credential';
+        if (opts.fallbackLocus) segLocusEff = opts.fallbackLocus;
+      }
+      if (!tip && opts.fallbackTarget) tip = String(opts.fallbackTarget);
+      if (tip && !selfSet[tip]) sessionState.lastActiveTarget = tip;
       var normalized = String(s.stdout || '').replace(/\r\n/g, '\n').trim();
-      var key = OBOL.facts.fingerprint(JSON.stringify([tip, s.command.trim(), normalized]));
+      var key = OBOL.facts.fingerprint(JSON.stringify([tip, (segCmdEff || s.command).trim(), normalized]));
       if (seen[key]) { dupes++; return; }
       seen[key] = 1;
       var scope = tip ? ('host:' + tip) : undefined;
-      var r = run({ text: s.stdout, command: s.command, actionId: s.actionId || undefined, promptLine: s.promptLine || '', followPrompt: s.followPrompt || '', source: opts.source || 'session', at: s.ts || undefined, quiet: true, fileName: opts.fileName || '', scope: scope, forceTarget: !!fixed, fromSession: true });
+      var r = run({ text: s.stdout, command: segCmdEff, actionId: segActEff, locus: segLocusEff, promptLine: s.promptLine || '', followPrompt: s.followPrompt || '', exitCode: typeof s.exitCode === 'number' ? s.exitCode : undefined, source: opts.source || 'session', at: s.ts || undefined, quiet: true, fileName: opts.fileName || '', scope: scope, forceTarget: !!fixed, fromSession: true });
       if (r && r.ok) {
-        if (r.context && r.context.target && !fixed) tip = r.context.target;
+        if (r.context && r.context.target && !fixed) {
+          tip = r.context.target;
+          if (tip && !selfSet[tip]) sessionState.lastActiveTarget = tip;
+        }
         imported++; added += (r.added || 0);
         totalLines += (r.lines || 0);
         if (r.recognizedTool) anyRecognized = true;
@@ -1636,9 +2907,24 @@
         (r.blockers || []).forEach(function (b) { if (allBlockers.indexOf(b) < 0) allBlockers.push(b); });
         var tname = extractTool(s.command || r.cmd); if (tname) ranTools[tname] = 1;
         if (!first) first = s.command || r.cmd;
-        // register a host only once we attributed proven facts to it in auto mode - and never the Kali box
-        if (tip && r.facts && r.facts.length && !selfSet[tip]) { hosts[tip] = 1; if (!fixed && known.indexOf(tip) < 0) { _ensureTarget(tip); known.push(tip); } }
-        else if (tip && fixed && !selfSet[tip]) hosts[tip] = 1;
+        // register every host to which proven facts were attributed in auto mode (including multi-host Nmap sweeps) - and never the Kali box
+        if (r.facts && r.facts.length) {
+          if (tip && !selfSet[tip]) {
+            hosts[tip] = 1;
+            if (!fixed && known.indexOf(tip) < 0) { _ensureTarget(tip); known.push(tip); }
+          }
+          (r.facts || []).forEach(function (rf) {
+            if (!rf || !rf.scope || String(rf.scope).indexOf('host:') !== 0) return;
+            var fIp = String(rf.scope).slice(5);
+            if (_isRoutableIp(fIp) && !selfSet[fIp]) {
+              hosts[fIp] = 1;
+              if (!fixed && known.indexOf(fIp) < 0) { _ensureTarget(fIp); known.push(fIp); }
+            }
+          });
+        } else if (tip && fixed && !selfSet[tip]) {
+          hosts[tip] = 1;
+        }
+        if (r.added) eng = OBOL.store.active();
       }
     });
     var targetsHit = null;
@@ -1663,6 +2949,9 @@
         else if (esc.password !== undefined) { e.params.password = esc.password; e.params.nthash = ''; }
         if (esc.domain) e.params.domain = esc.domain;
       }, 'params');
+    }
+    if (!fixed && (added > 0 || allFacts.length > 0) && OBOL.coach && typeof OBOL.coach.maybeAutoFocusAfterSweep === 'function') {
+      try { OBOL.coach.maybeAutoFocusAfterSweep({ quiet: !!opts.quiet, facts: allFacts }); } catch (_e) {}
     }
     if (OBOL.app && OBOL.app.renderSidebar) OBOL.app.renderSidebar();
     return { ok: true, arsenal: arsenalHit, workspaceSync: wsHit, targetsImported: targetsHit,
@@ -1691,6 +2980,7 @@
         phase = foundAct.phase || '';
       }
     }
+    var batchMeta = _extractCommandBatchMeta(String(info.command || ''), target);
     var entry = {
       command: String(info.command || ''),
       actionId: actId,
@@ -1698,6 +2988,10 @@
       phase: phase,
       source: String(info.source || 'move-card'),
       target: String(target), locus: locus,
+      targets: batchMeta.targets,
+      services: batchMeta.services,
+      principals: batchMeta.principals,
+      isBatchCommand: batchMeta.isBatch,
       context: OBOL.context && OBOL.context.snapshot ? OBOL.context.snapshot(ctx) : { target: target, locus: locus },
       at: Date.now()
     };
@@ -1732,7 +3026,7 @@
     return top;
   }
 
-  OBOL.ingest = { run: run, deriveCommand: deriveCommand, sniffCommand: sniffCommand,
+  OBOL.ingest = { run: run, decodeTextFileBytes: decodeTextFileBytes, deriveCommand: deriveCommand, sniffCommand: sniffCommand,
     contentSignatures: contentSignatures, dispatchLabel: dispatchLabel, recognizesTool: recognizesTool,
     looksLikeError: looksLikeError, detectLhost: detectLhost, detectTarget: detectTarget,
     remapIps: remapIps, splitSession: splitSession, importSession: importSession,

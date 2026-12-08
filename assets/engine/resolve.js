@@ -21,24 +21,37 @@
 
   R.gtfobinsUrl = function (binOrKey) { return 'https://gtfobins.github.io/gtfobins/' + R.binKey(binOrKey) + '/'; };
 
-  // The exact shell escape for a context. context: 'sudo' | 'suid'. Returns null when GTFOBins has no shell
+  // The exact shell escape for a context. context: 'sudo' | 'suid' | 'doas'. Returns null when GTFOBins has no shell
   // escape for the binary (so the caller can stay quiet rather than invent one).
-  R.gtfoEscape = function (binOrPath, context) {
+  R.gtfoEscape = function (binOrPath, context, targetUser) {
     var key = R.binKey(binOrPath);
     var g = (OBOL.GTFOBINS || {})[key];
     if (!g) return null;
     var shell = (g.shell && g.shell.length) ? g.shell : (g.command || []);
     if (!shell.length) return null;
     var command;
-    if (context === 'suid') {
+    var normCtx = context === 'suid' ? 'suid' : (context === 'doas' ? 'doas' : 'sudo');
+    var rawCode = shell[0];
+    var wrapElevated = function (prefix, codeStr) {
+      if (codeStr.indexOf('&&') >= 0) {
+        var segs = codeStr.split('&&');
+        var tail = segs.pop().trim();
+        return segs.map(function (x) { return x.trim(); }).join(' && ') + ' && ' + prefix + tail;
+      }
+      return prefix + codeStr;
+    };
+    if (normCtx === 'suid') {
       // prefer the variant GTFOBins marks for SUID (keeps privileges, typically via a -p on the shell)
       var p = null;
       for (var i = 0; i < shell.length; i++) { if (/(^|\s|["'])-p(\s|$|["'])/.test(shell[i]) || /\/sh\s+-p/.test(shell[i])) { p = shell[i]; break; } }
-      command = p || shell[0];
+      command = p || rawCode;
+    } else if (normCtx === 'doas') {
+      var tu = (targetUser && String(targetUser).trim()) ? String(targetUser).trim() : 'root';
+      command = wrapElevated('doas -u ' + tu + ' ', rawCode);
     } else { // sudo (default)
-      command = 'sudo ' + shell[0];
+      command = wrapElevated('sudo ', rawCode);
     }
-    return { bin: key, context: context === 'suid' ? 'suid' : 'sudo', command: command, url: R.gtfobinsUrl(key) };
+    return { bin: key, context: normCtx, command: command, url: R.gtfobinsUrl(key) };
   };
 
   // Is this a GTFOBins binary at all (even one whose escape we cannot inline, e.g. the `inherit` ones)?
@@ -50,11 +63,12 @@
 
   // The full lookup: a command when we can inline it, otherwise a link when GTFOBins knows the binary but the
   // escape cannot be inlined faithfully (inherit cases). `known` is false only when GTFOBins has no entry.
-  R.gtfoLookup = function (binOrPath, context) {
+  R.gtfoLookup = function (binOrPath, context, targetUser) {
     var key = R.binKey(binOrPath);
-    var esc = R.gtfoEscape(binOrPath, context);
+    var normCtx = context === 'suid' ? 'suid' : (context === 'doas' ? 'doas' : 'sudo');
+    var esc = R.gtfoEscape(binOrPath, normCtx, targetUser);
     return { bin: key, url: R.gtfobinsUrl(key), command: esc ? esc.command : null,
-      context: context === 'suid' ? 'suid' : 'sudo', known: R.gtfoKnown(key) };
+      context: normCtx, known: R.gtfoKnown(key) };
   };
 
   // The full per-function listing for a binary, for the Workbench GTFOBins browser (not just sudo/suid).
@@ -99,28 +113,35 @@
   };
 
   // Which moves get a GTFOBins resolver block, and in which context.
-  var MOVE_CTX = { 'sudo-abuse': 'sudo', 'suid-gtfobins': 'suid' };
+  var MOVE_CTX = { 'sudo-abuse': 'sudo', 'suid-gtfobins': 'suid', 'doas-abuse': 'doas' };
 
   // Read the relevant facts for a move and return the resolved escapes. Fact-driven: uses the binaries the
-  // parser already identified from pasted sudo -l / find -perm output. Returns null when the move is not a
-  // GTFOBins move. items is [] when the move applies but nothing is identified yet (the caller can still show
-  // the manual lookup box).
+  // parser already identified from pasted sudo -l / find -perm / doas.conf output. Returns null when the move
+  // is not a GTFOBins move. items is [] when the move applies but nothing is identified yet (the caller can
+  // still show the manual lookup box).
   R.gtfobinsForMove = function (moveId, facts) {
     var ctx = MOVE_CTX[moveId];
     if (!ctx) return null;
-    var names = [];
+    var names = [], targetUser = '';
     try {
       if (ctx === 'sudo') {
         (facts.values('privesc.sudo_binary') || []).forEach(function (v) { if (v && (v.bin || v.binary)) names.push(v.bin || v.binary); });
       } else if (ctx === 'suid') {
         (facts.values('privesc.suid_candidate') || []).forEach(function (v) { (v && v.paths || []).forEach(function (p) { names.push(p); }); });
+      } else if (ctx === 'doas') {
+        (facts.values('privesc.doas') || []).forEach(function (v) {
+          if (!v) return;
+          if (!targetUser && v.target_user) targetUser = v.target_user;
+          if (v.cmd) names.push(v.cmd);
+          else if (v.bin) names.push(v.bin);
+        });
       }
     } catch (e) {}
     var seen = {}, items = [];
     names.forEach(function (n) {
       var key = R.binKey(n);
       if (seen[key]) return;
-      var look = R.gtfoLookup(n, ctx);
+      var look = R.gtfoLookup(n, ctx, targetUser);
       if (look.known) { seen[key] = 1; items.push(look); }
     });
     return { context: ctx, items: items.slice(0, 6) };

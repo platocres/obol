@@ -1024,11 +1024,17 @@
         if (cCard) {
           _selectedCardId = cCard.id;
           _termInputVal = cCard.cmd;
-          if (G.navigator && G.navigator.clipboard && G.navigator.clipboard.writeText) {
-            G.navigator.clipboard.writeText(cCard.cmd);
-          }
           if (_tutorialSubStep === 1) _tutorialSubStep = 2;
           OBOL.router.render();
+          if (U && typeof U.copy === 'function') {
+            var liveView = (typeof document !== 'undefined' && document.getElementById('view')) || mount;
+            var mcBtns = liveView.querySelectorAll('[data-mc-copy]');
+            var freshMcBtn = null;
+            for (var mci = 0; mci < mcBtns.length; mci++) {
+              if (mcBtns[mci].getAttribute('data-mc-copy') === cid) { freshMcBtn = mcBtns[mci]; break; }
+            }
+            U.copy(cCard.cmd, freshMcBtn || mcCopyBtn);
+          }
         }
         return;
       }
@@ -1048,12 +1054,15 @@
       }
       if (termCopyBtn) {
         ev.preventDefault();
-        if (_lastTermOutput && G.navigator && G.navigator.clipboard && G.navigator.clipboard.writeText) {
-          G.navigator.clipboard.writeText(_lastTermOutput);
-        }
-        _pasteBoxVal = _lastTermOutput;
+        var copiedTermOut = _lastTermOutput || '';
+        _pasteBoxVal = copiedTermOut;
         if (_tutorialSubStep < 4) _tutorialSubStep = 4;
         OBOL.router.render();
+        if (copiedTermOut && U && typeof U.copy === 'function') {
+          var liveView2 = (typeof document !== 'undefined' && document.getElementById('view')) || mount;
+          var freshTermBtn = liveView2.querySelector('[data-term-copy]');
+          U.copy(copiedTermOut, freshTermBtn || termCopyBtn);
+        }
         return;
       }
       if (termSendBtn) {
@@ -1149,11 +1158,9 @@
       if (copyBtn) {
         ev.preventDefault();
         var cmdText = copyBtn.getAttribute('data-copy-cmd') || '';
-        if (cmdText && G.navigator && G.navigator.clipboard && G.navigator.clipboard.writeText) {
-          G.navigator.clipboard.writeText(cmdText);
+        if (cmdText && U && typeof U.copy === 'function') {
+          U.copy(cmdText, copyBtn);
         }
-        copyBtn.textContent = 'Copied!';
-        setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1200);
         return;
       }
 

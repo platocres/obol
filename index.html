@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OBOL: Offensive Box Operations Ledger</title>
   <meta name="description" content="Evidence-driven OSCP operator companion. A browser-local, static-site edition of the OBOL engine: proof-gated operator cockpit, conservative parsers, BloodHound analysis, checklist, and OSCP reporting. No backend, no execution.">
-  <link rel="stylesheet" href="assets/css/obol.css?v=ea57c921">
+  <link rel="stylesheet" href="assets/css/obol.css?v=0fa3c8f0">
   <script>
     /* Pre-paint skin: set before first paint so there is no flash. Tiny + synchronous. */
     (function () {
@@ -16,9 +16,9 @@
            Neon (synthwave sunset) and the others remain selectable in the settings panel. */
         document.documentElement.setAttribute('data-skin', (p && p.skin) || 'obol');
         var a = parseFloat(localStorage.getItem('obol.surface-alpha'));
-        if (isNaN(a)) a = 0.5; /* fade surfaces so the motion background shows through, but keep panels readable */
+        if (isNaN(a)) a = 0.88; /* crisp high-contrast static glass by default; honors explicit slider values */
         if (a >= 0 && a <= 1) document.documentElement.style.setProperty('--surface-alpha', String(a));
-        document.documentElement.setAttribute('data-motion', localStorage.getItem('obol.motion') === 'off' ? 'off' : 'full');
+        document.documentElement.setAttribute('data-motion', (localStorage.getItem('obol.motion') === 'full' || localStorage.getItem('obol.motion') === 'reduced') ? localStorage.getItem('obol.motion') : 'off');
         if (localStorage.getItem('obol.params-collapsed') === '1') document.documentElement.setAttribute('data-params-collapsed', '1');
       } catch (e) {}
     })();
@@ -155,56 +155,58 @@
   </dialog>
 
   <!-- Critical path only. Everything else is route-lazy (assets/ui/lazy.js). -->
-  <script defer src="assets/engine/facts.js?v=48429c28"></script>
-  <script defer src="assets/engine/phases.js?v=d64edd0c"></script>
-  <script defer src="assets/engine/pack.js?v=1c211ac9"></script>
-  <script defer src="assets/engine/profile.js?v=9e4a6e49"></script>
-  <script defer src="assets/engine/context.js?v=0a3238d9"></script>
-  <script defer src="assets/engine/command.js?v=4723c3e6"></script>
-  <script defer src="assets/engine/workspace.js?v=df6b7730"></script>
+  <script defer src="assets/engine/facts.js?v=eea820db"></script>
+  <script defer src="assets/engine/phases.js?v=0afe9b42"></script>
+  <script defer src="assets/engine/pack.js?v=c61896ac"></script>
+  <script defer src="assets/engine/profile.js?v=6ae07c45"></script>
+  <script defer src="assets/engine/context.js?v=8e69a5d3"></script>
+  <script defer src="assets/engine/ports.js?v=1111c57b"></script>
+  <script defer src="assets/engine/command.js?v=f958fa75"></script>
+  <script defer src="assets/engine/workspace.js?v=d9cef8f0"></script>
   <script defer src="assets/engine/vfs.js?v=ebe16ab3"></script>
   <script defer src="assets/engine/loot.js?v=5eac70b0"></script>
-  <script defer src="assets/engine/playbook.js?v=73750f11"></script>
-  <script defer src="assets/engine/cloud-bridge.js?v=951e2a88"></script>
-  <script defer src="data/packs-bundle.js?v=2fe97ad6"></script>
-  <script defer src="data/tools-install.js?v=95946739"></script>
-  <script defer src="data/tunnels.js?v=9f49c482"></script>
+  <script defer src="assets/engine/playbook.js?v=ed06c98d"></script>
+  <script defer src="assets/engine/cloud-bridge.js?v=f7e43e08"></script>
+  <script defer src="data/packs-bundle.js?v=c181ccce"></script>
+  <script defer src="data/tools-install.js?v=b561a68f"></script>
+  <script defer src="data/tunnels.js?v=d32eabde"></script>
   <script defer src="data/pivot-troubleshooter.js?v=ecfa947a"></script>
-  <script defer src="data/field-notes.js?v=2a8c9c9b"></script>
-  <script defer src="data/tool-staging.js?v=a93ac8e5"></script>
+  <script defer src="data/field-notes.js?v=565c1888"></script>
+  <script defer src="data/tool-staging.js?v=cadad8af"></script>
   <script defer src="assets/engine/pivotdoctor.js?v=bbbf8383"></script>
-  <script defer src="assets/engine/packs.js?v=a90dc37a"></script>
-  <script defer src="data/gtfobins.js?v=ff786d3f"></script>
-  <script defer src="assets/engine/resolve.js?v=5200880c"></script>
-  <script defer src="assets/ui/util.js?v=c972ce66"></script>
-  <script defer src="assets/ui/icons.js?v=03d2117e"></script>
-  <script defer src="assets/ui/mobile.js?v=912b45f0"></script>
-  <script defer src="assets/ui/factpick.js?v=012097b2"></script>
-  <script defer src="assets/ui/store.js?v=5c65bb3f"></script>
-  <script defer src="assets/ui/credbar.js?v=f9c56f48"></script>
+  <script defer src="assets/engine/packs.js?v=7245c14b"></script>
+  <script defer src="data/gtfobins.js?v=9fed3600"></script>
+  <script defer src="assets/engine/resolve.js?v=09f36f00"></script>
+  <script defer src="assets/ui/util.js?v=258e4847"></script>
+  <script defer src="assets/ui/icons.js?v=aba9514e"></script>
+  <script defer src="assets/ui/mobile.js?v=f6e580bc"></script>
+  <script defer src="assets/ui/factpick.js?v=a10b78c0"></script>
+  <script defer src="assets/ui/store.js?v=ec8bcea8"></script>
+  <script defer src="assets/ui/credbar.js?v=5137acd1"></script>
   <script defer src="data/tips.js?v=0ce10649"></script>
-  <script defer src="assets/ui/tips.js?v=e7c9d4f3"></script>
-  <script defer src="assets/ui/ctxbar.js?v=eb188a0b"></script>
-  <script defer src="assets/ui/quickpaste.js?v=09a98712"></script>
-  <script defer src="assets/ui/chainview.js?v=3b7e3f4c"></script>
-  <script defer src="assets/ui/graphview.js?v=87e3677a"></script>
-  <script defer src="assets/ui/graphtip.js?v=86afaf65"></script>
-  <script defer src="assets/engine/outcomes.js?v=27d7a785"></script>
-  <script defer src="assets/ui/ingest.js?v=e4fed0a8"></script>
-  <script defer src="assets/ui/router.js?v=15b04eaa"></script>
-  <script defer src="assets/ui/lazy.js?v=d8cc216a"></script>
-  <script defer src="assets/ui/palette.js?v=5d1537c0"></script>
-  <script defer src="assets/ui/routes/home.js?v=91637044"></script>
-  <script defer src="assets/ui/routes/targets.js?v=c2d8e8f4"></script>
-  <script defer src="assets/ui/routes/evidence.js?v=2cad4328"></script>
+  <script defer src="assets/ui/tips.js?v=46aaa0d8"></script>
+  <script defer src="assets/ui/ctxbar.js?v=67954329"></script>
+  <script defer src="assets/ui/portdrawer.js?v=df4ff8a6"></script>
+  <script defer src="assets/ui/quickpaste.js?v=58bdceb0"></script>
+  <script defer src="assets/ui/chainview.js?v=5e4528cd"></script>
+  <script defer src="assets/ui/graphview.js?v=635e5fdc"></script>
+  <script defer src="assets/ui/graphtip.js?v=f888cd7a"></script>
+  <script defer src="assets/engine/outcomes.js?v=e99412dc"></script>
+  <script defer src="assets/ui/ingest.js?v=4b865819"></script>
+  <script defer src="assets/ui/router.js?v=1b454254"></script>
+  <script defer src="assets/ui/lazy.js?v=d734a5ab"></script>
+  <script defer src="assets/ui/palette.js?v=e0bcc93d"></script>
+  <script defer src="assets/ui/routes/home.js?v=e83e1f73"></script>
+  <script defer src="assets/ui/routes/targets.js?v=001fe642"></script>
+  <script defer src="assets/ui/routes/evidence.js?v=39ebfa13"></script>
   <script defer src="assets/ui/burp-copilot.js?v=db3274bb"></script>
-  <script defer src="assets/ui/routes/path.js?v=898ccaa7"></script>
-  <script defer src="assets/ui/boot.js?v=725c1ab5"></script>
+  <script defer src="assets/ui/routes/path.js?v=f8bab222"></script>
+  <script defer src="assets/ui/boot.js?v=6eb9a5be"></script>
 
   <!-- Presentation-only, loaded after the critical path so the boot budget is untouched:
        motion background, coin bursts on genuine proof, and the appearance settings. -->
-  <script defer src="assets/ui/backdrop.js?v=783933d7"></script>
+  <script defer src="assets/ui/backdrop.js?v=948d896a"></script>
   <script defer src="assets/ui/coin.js?v=8ac33e12"></script>
-  <script defer src="assets/ui/settings.js?v=a1ee25b0"></script>
+  <script defer src="assets/ui/settings.js?v=c2300f77"></script>
 </body>
 </html>

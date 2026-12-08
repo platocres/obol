@@ -1,5 +1,5 @@
 /*!
- * obol engine — graph.js
+ * obol engine - graph.js
  * The path graph: one model projected from facts + pack, rendered as a self-contained inline
  * SVG (phase columns L→R, proven/future facts, done/next/locked actions, curved edges).
  * Node/edge

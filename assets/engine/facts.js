@@ -25,8 +25,29 @@
 
   // Synchronous SHA-256 for stable, secret-free identifiers in browser/worker/Node.
   // This is an identity digest, never a password-storage or authentication mechanism.
+  var _SHA256_K = [], _SHA256_H0 = [];
+  (function () {
+    var prime = 2, j;
+    while (_SHA256_K.length < 64) {
+      var isPrime = true;
+      for (j = 2; j * j <= prime; j++) if (prime % j === 0) { isPrime = false; break; }
+      if (isPrime) {
+        if (_SHA256_H0.length < 8) _SHA256_H0.push((Math.sqrt(prime) % 1 * 0x100000000) | 0);
+        _SHA256_K.push((Math.pow(prime, 1 / 3) % 1 * 0x100000000) | 0);
+      }
+      prime++;
+    }
+  })();
+  var _FP_CACHE = typeof Map !== 'undefined' ? new Map() : null;
+  var _NT_CACHE = typeof Map !== 'undefined' ? new Map() : null;
+
   function fingerprint(value) {
-    var text = String(value), wellFormed = '';
+    var text = String(value);
+    if (_FP_CACHE && text.length <= 512) {
+      var cachedFp = _FP_CACHE.get(text);
+      if (cachedFp !== undefined) return cachedFp;
+    }
+    var wellFormed = '';
     for (var u = 0; u < text.length; u++) {
       var unit = text.charCodeAt(u);
       if (unit >= 0xd800 && unit <= 0xdbff) {
@@ -41,16 +62,7 @@
     var end = (((bytes.length + 8) >> 6) + 1) * 16;
     words[end - 2] = Math.floor(bytes.length / 0x20000000);
     words[end - 1] = bytes.length * 8;
-    var k = [], h = [], prime = 2;
-    while (k.length < 64) {
-      var isPrime = true;
-      for (j = 2; j * j <= prime; j++) if (prime % j === 0) { isPrime = false; break; }
-      if (isPrime) {
-        if (h.length < 8) h.push((Math.sqrt(prime) % 1 * 0x100000000) | 0);
-        k.push((Math.pow(prime, 1 / 3) % 1 * 0x100000000) | 0);
-      }
-      prime++;
-    }
+    var k = _SHA256_K, h = _SHA256_H0.slice();
     function rr(x, n) { return (x >>> n) | (x << (32 - n)); }
     for (i = 0; i < end; i += 16) {
       var w = [], a = h.slice();
@@ -63,7 +75,94 @@
       }
       for (j = 0; j < 8; j++) h[j] = (h[j] + a[j]) | 0;
     }
-    return h.map(function (n) { return ('00000000' + (n >>> 0).toString(16)).slice(-8); }).join('');
+    var outFp = h.map(function (n) { return ('00000000' + (n >>> 0).toString(16)).slice(-8); }).join('');
+    if (_FP_CACHE && text.length <= 512) {
+      if (_FP_CACHE.size >= 8192) _FP_CACHE.clear();
+      _FP_CACHE.set(text, outFp);
+    }
+    return outFp;
+  }
+
+  var EMPTY_NT_HASH = '31d6cfe0d16ae931b73c59d7e0c089c0';
+
+  // Pure-JS UTF-16LE MD4 producing lowercase 32-hex NTLM hash for credential equivalence.
+  function ntHashFromCleartext(str) {
+    var s = String(str == null ? '' : str);
+    if (_NT_CACHE && s.length <= 256) {
+      var cachedNt = _NT_CACHE.get(s);
+      if (cachedNt !== undefined) return cachedNt;
+    }
+    var bytes = [];
+    for (var ci = 0; ci < s.length; ci++) {
+      var code = s.charCodeAt(ci);
+      bytes.push(code & 0xff, (code >>> 8) & 0xff);
+    }
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while ((bytes.length % 64) !== 56) bytes.push(0);
+    var lo = bitLen >>> 0, hi = Math.floor(bitLen / 0x100000000) >>> 0;
+    bytes.push(lo & 0xff, (lo >>> 8) & 0xff, (lo >>> 16) & 0xff, (lo >>> 24) & 0xff);
+    bytes.push(hi & 0xff, (hi >>> 8) & 0xff, (hi >>> 16) & 0xff, (hi >>> 24) & 0xff);
+    var A = 0x67452301, B = 0xefcdab89, C = 0x98badcfe, D = 0x10325476;
+    function rl(x, n) { return ((x << n) | (x >>> (32 - n))) >>> 0; }
+    var r1 = [[0,3],[1,7],[2,11],[3,19],[4,3],[5,7],[6,11],[7,19],[8,3],[9,7],[10,11],[11,19],[12,3],[13,7],[14,11],[15,19]];
+    var r2 = [[0,3],[4,5],[8,9],[12,13],[1,3],[5,5],[9,9],[13,13],[2,3],[6,5],[10,9],[14,13],[3,3],[7,5],[11,9],[15,13]];
+    var r3 = [[0,3],[8,9],[4,11],[12,15],[2,3],[10,9],[6,11],[14,15],[1,3],[9,9],[5,11],[13,15],[3,3],[11,9],[7,11],[15,15]];
+    for (var o = 0; o < bytes.length; o += 64) {
+      var X = [];
+      for (var xi = 0; xi < 16; xi++) {
+        var b0 = o + xi * 4;
+        X[xi] = (bytes[b0] | (bytes[b0 + 1] << 8) | (bytes[b0 + 2] << 16) | (bytes[b0 + 3] << 24)) >>> 0;
+      }
+      var a = A, b = B, c = C, d = D, t, ri;
+      for (ri = 0; ri < 16; ri++) {
+        t = rl((a + (((b & c) | ((~b) & d)) >>> 0) + X[r1[ri][0]]) >>> 0, r1[ri][1]);
+        a = d; d = c; c = b; b = t;
+      }
+      for (ri = 0; ri < 16; ri++) {
+        t = rl((a + (((b & c) | (b & d) | (c & d)) >>> 0) + X[r2[ri][0]] + 0x5a827999) >>> 0, r2[ri][1]);
+        a = d; d = c; c = b; b = t;
+      }
+      for (ri = 0; ri < 16; ri++) {
+        t = rl((a + ((b ^ c ^ d) >>> 0) + X[r3[ri][0]] + 0x6ed9eba1) >>> 0, r3[ri][1]);
+        a = d; d = c; c = b; b = t;
+      }
+      A = (A + a) >>> 0; B = (B + b) >>> 0; C = (C + c) >>> 0; D = (D + d) >>> 0;
+    }
+    var words = [A, B, C, D], hex = '';
+    for (var wi = 0; wi < 4; wi++) {
+      var w = words[wi];
+      for (var bi = 0; bi < 4; bi++) {
+        var hv = ((w >>> (bi * 8)) & 0xff).toString(16);
+        hex += hv.length < 2 ? ('0' + hv) : hv;
+      }
+    }
+    if (_NT_CACHE && s.length <= 256) {
+      if (_NT_CACHE.size >= 4096) _NT_CACHE.clear();
+      _NT_CACHE.set(s, hex);
+    }
+    return hex;
+  }
+
+  function normNtHash(rawNt) {
+    var s = String(rawNt == null ? '' : rawNt).trim().toLowerCase();
+    if (!s) return '';
+    if (/^[0-9a-f]{32}:[0-9a-f]{32}$/.test(s)) s = s.slice(33);
+    if (!/^[0-9a-f]{32}$/.test(s) || s === EMPTY_NT_HASH) return '';
+    return s;
+  }
+
+  function effectiveNtHash(cred) {
+    if (!cred || typeof cred !== 'object') return '';
+    var rawPw = (cred.password != null && cred.password !== '')
+      ? cred.password
+      : ((!cred.nthash && !cred.hash && !cred.ntlm && cred.secret != null) ? cred.secret : '');
+    var pw = String(rawPw == null ? '' : rawPw).trim();
+    if (pw) {
+      var derived = ntHashFromCleartext(pw);
+      return (derived && derived !== EMPTY_NT_HASH) ? derived : '';
+    }
+    return normNtHash(cred.nthash || cred.hash || cred.ntlm || '');
   }
 
   function credentialIdentity(value, scope) {
@@ -296,6 +395,9 @@
 
   OBOL.facts = {
     fingerprint: fingerprint,
+    ntHashFromCleartext: ntHashFromCleartext,
+    normNtHash: normNtHash,
+    effectiveNtHash: effectiveNtHash,
     credentialIdentity: credentialIdentity,
     ProofState: ProofState,
     makeFact: makeFact,

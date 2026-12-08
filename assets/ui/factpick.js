@@ -1,8 +1,8 @@
 /*!
- * obol ui — factpick.js — the guided "add a fact" picker.
+ * obol ui - factpick.js - the guided "add a fact" picker.
  * A curated, plain-language catalogue of the facts an operator commonly needs to assert by hand
  * (when they did something obol's parsers can't derive), grouped by attack-chain phase with a
- * one-line description each — plus an "advanced: raw kind" escape hatch for power users. Both the
+ * one-line description each - plus an "advanced: raw kind" escape hatch for power users. Both the
  * sidebar Facts panel and the Evidence route mount this. Manually-added facts are stored exactly
  * like parsed ones (source: 'manual'); they gate the methodology the same way.
  */

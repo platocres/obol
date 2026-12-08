@@ -95,7 +95,9 @@
 
   function toolCard(e, prof) {
     var recipe = e.manual
-      ? '<div class="lo-recipe lo-fetch">No published release, grab it from <a href="' + U.attr(e.manual_url || '#') + '" target="_blank" rel="noopener">' + esc(e.source || 'upstream') + ' ↗</a> and drop it in <code>~/.obol/arsenal/win</code>.</div>'
+      ? (/^https?:\/\//.test(e.manual_url || '')
+          ? '<div class="lo-recipe lo-fetch">No published release, grab it from <a href="' + U.attr(e.manual_url) + '" target="_blank" rel="noopener">' + esc(e.source || 'upstream') + ' ↗</a> and drop it in <code>~/.obol/arsenal/win</code>.</div>'
+          : '<div class="lo-recipe">Build per-target (or use Step 1 in Cockpit): <code>' + esc(e.manual_url || 'custom build') + '</code>' + (e.manual_url ? '<button class="btn-copy" data-copy="' + U.attr(e.manual_url) + '">Copy</button>' : '') + '</div>')
       : e.install
       ? '<div class="lo-recipe"><code>' + esc(e.install) + '</code><button class="btn-copy" data-copy="' + U.attr(e.install) + '">Copy</button></div>'
       : needsFetch(e) ? '<div class="lo-recipe lo-fetch">Fetched &amp; staged by the setup script.</div>' : '';
@@ -135,9 +137,10 @@
       var list = cats[cat];
       var ccls = 'lo-catc-' + catSlug(cat);
       var shown = _hideKali ? list.filter(needsFetch) : list;
-      var fetchN = list.filter(needsFetch).length;
-      var haveN = prof ? list.filter(function (e) { return isPresent(e, prof); }).length : 0;
-      var kaliN = list.length - fetchN;
+      var autoFetchN = list.filter(function (e) { return needsFetch(e) && !e.manual; }).length;
+      var manualN = list.filter(function (e) { return e.manual; }).length;
+      var haveN = prof ? list.filter(function (e) { return !e.manual && isPresent(e, prof); }).length : 0;
+      var kaliN = list.length - autoFetchN - manualN;
       // a category with nothing to fetch, in "hide Kali" mode -> a thin satisfied row, not an expander
       if (_hideKali && !shown.length) {
         return '<div class="lo-cat lo-cat-flat ' + ccls + '"><span class="lo-cat-dot"></span><span class="lo-cat-name">' + esc(titleCase(cat)) + '</span>'
@@ -145,7 +148,8 @@
       }
       var summary = [];
       if (prof) summary.push(haveN + ' ready');
-      summary.push(fetchN + ' to fetch');
+      summary.push(autoFetchN + ' to fetch');
+      if (manualN) summary.push(manualN + ' manual');
       if (!_hideKali && kaliN) summary.push(kaliN + ' on Kali');
       return '<details class="lo-cat ' + ccls + '"><summary class="lo-cat-h"><span class="lo-cat-dot"></span><span class="lo-cat-name">' + esc(titleCase(cat)) + '</span>'
         + '<span class="lo-cat-sum">' + summary.join(' · ') + '</span></summary>'
@@ -190,7 +194,10 @@
       return (a.label || a.key) < (b.label || b.key) ? -1 : 1;
     }).map(function (e) {
       var extra = '';
-      if (mode === 'manual' && e.manual_url) extra = '<a href="' + U.attr(e.manual_url) + '" target="_blank" rel="noopener">get it ↗</a>';
+      if (mode === 'manual' && e.manual_url) {
+        if (/^https?:\/\//.test(e.manual_url)) extra = '<a href="' + U.attr(e.manual_url) + '" target="_blank" rel="noopener">get it ↗</a>';
+        else extra = '<code>' + esc(e.manual_url) + '</code>';
+      }
       else if (mode === 'install' && e.install) extra = '<code>' + esc(e.install) + '</code>';
       else if (mode === 'failed') {
         var h = ((prof && prof.missing) || {})[e.key] || e.manual_url || (e.gh_repo ? 'https://github.com/' + e.gh_repo : '') || e.install || '';
@@ -359,24 +366,25 @@
           return { label: e.label || e.key, e: e, inv: rec.invocation || e.canonical || e.key, path: pres ? locOf(e, rec) : '', missing: !pres };
         });
         items.sort(function (a, b) { return (a.missing ? 1 : 0) - (b.missing ? 1 : 0) || (a.label < b.label ? -1 : 1); });
-        var readyN = items.filter(function (it) { return !it.missing; }).length;
+        var autoItems = items.filter(function (it) { return !it.e || !it.e.manual; });
+        var readyN = autoItems.filter(function (it) { return !it.missing; }).length;
         var open = (_capFocus && _capFocus.indexOf(cat) >= 0) ? ' open' : '';
         return '<details class="lo-fs-node"' + open + '><summary class="lo-fs-row">'
           + '<span class="lo-cap-name lo-catc-' + catSlug(cat) + '">' + esc(titleCase(cat)) + '</span>'
-          + '<span class="lo-fs-n">' + readyN + '/' + list.length + '</span>'
+          + '<span class="lo-fs-n">' + readyN + '/' + autoItems.length + '</span>'
           + '<span class="lo-nd-dots"><span class="lo-nd-dot lo-catc-' + catSlug(cat) + '"></span></span></summary>'
           + '<div class="lo-fs-items">' + items.map(chip).join('') + '</div></details>';
       }).join('');
     }
 
-    // kill-chain readiness bar: coverage per engagement phase.
+    // kill-chain readiness bar: coverage per engagement phase (manual-only entries excluded from automated denominator).
     function readinessBar() {
       var cats = byCategory();
       var segs = PHASES.map(function (ph, i) {
         var tot = 0, rdy = 0;
         ph.cats.forEach(function (c) {
           (cats[c] || []).forEach(function (e) {
-            if (e.class === 'builtin') return;   // target-side/always-present commands aren't "kit" we provision
+            if (e.class === 'builtin' || e.manual) return;   // target-side/always-present commands and manual builds aren't auto-provisioned kit
             tot++; if (isPresent(e, prof)) rdy++;
           });
         });
@@ -411,12 +419,12 @@
       + '<li class="lo-step lo-step-1"><span class="lo-step-n">1</span><div><div class="lo-step-t">Download The Setup Script</div>'
       + '<div class="lo-step-sub">One script for both fresh and customized Kali boxes. Existing tools, git repos, and wordlists stay right where they are; existing payloads (like <code>linpeas.sh</code> or <code>PrintSpoofer.exe</code>) are copied into <code>~/.obol/arsenal/www</code> so they are ready to serve, and only missing items are downloaded.</div>'
       + '<div class="lo-optin-box"><label class="lo-optin"><input type="checkbox" class="lo-stamp-opt"' + (stampOn() ? ' checked' : '') + '> Also format my terminal prompt <span class="lo-optin-rec">recommended</span></label>'
-      + '<div class="lo-optin-why">Prepends a dim <code>[UTC time · tun0 IP]</code> line before each prompt, <strong>your prompt itself is untouched</strong>. OBOL reads it to stitch a pasted whole-session into a correct timeline and auto-fill your VPN IP (<code>&lt;lhost&gt;</code>). It\'s additive and reversible (one block in <code>~/.zshrc</code>); untick to skip, everything else works the same.</div></div>'
+      + '<div class="lo-optin-why">Prepends a dim <code>[UTC time · tun0 IP]</code> line (plus <code>[exit:N]</code> on non-zero exits) before each prompt, <strong>your prompt itself is untouched</strong>. OBOL reads it to stitch a pasted whole-session into a correct timeline, auto-fill your VPN IP (<code>&lt;lhost&gt;</code>), and catch silent command aborts. It\'s additive and reversible (one block in <code>~/.zshrc</code>); untick to skip, everything else works the same.</div></div>'
       + '<button class="btn-primary lo-download">Download download-loadout.sh</button></div></li>'
       + '<li class="lo-step lo-step-2"><span class="lo-step-n">2</span><div><div class="lo-step-t">Run It On Your Kali Box</div>'
       + '<div class="lo-step-sub">Run it as your normal user (not <code>sudo</code>; it only prompts once if an <code>apt</code> package is missing). Safe to re-run any time, it only does the missing work:</div>'
       + '<div class="lo-recipe"><code>cd ~/Downloads &amp;&amp; chmod +x download-loadout.sh &amp;&amp; ./download-loadout.sh &amp;&amp; source ~/.zshrc 2&gt;/dev/null</code><button class="btn-copy" data-copy="cd ~/Downloads &amp;&amp; chmod +x download-loadout.sh &amp;&amp; ./download-loadout.sh &amp;&amp; source ~/.zshrc 2>/dev/null">Copy</button></div>'
-      + '<div class="lo-step-sub" style="margin-top:10px">Already have your box set up the way you like? Pass <code>--check-only</code> to scan and map your existing tools, scripts, and wordlists with <strong>zero downloads or installs</strong>:</div>'
+      + '<div class="lo-step-sub" style="margin-top:10px">Already have your box set up the way you like? Pass <code>--check-only</code> (or <code>--verify</code> for a sub-2-second manifest health check) to scan and map your existing tools, scripts, and wordlists with <strong>zero downloads or installs</strong>:</div>'
       + '<div class="lo-recipe"><code>cd ~/Downloads &amp;&amp; chmod +x download-loadout.sh &amp;&amp; ./download-loadout.sh --check-only &amp;&amp; source ~/.zshrc 2&gt;/dev/null</code><button class="btn-copy" data-copy="cd ~/Downloads &amp;&amp; chmod +x download-loadout.sh &amp;&amp; ./download-loadout.sh --check-only &amp;&amp; source ~/.zshrc 2>/dev/null">Copy</button></div></div></li>'
       + '<li class="lo-step lo-step-3"><span class="lo-step-n">3</span><div><div class="lo-step-t">Paste The Result Back</div>'
       + '<div class="lo-step-sub">The script ends by printing an <code>OBOL-ARSENAL</code> block between two <code>✂</code> lines. Paste that block here so OBOL learns what is installed, where your scripts and wordlists live, and what payloads are staged in <code>~/.obol/arsenal/www</code>.</div>'
@@ -429,13 +437,14 @@
     return '<details class="lo-block lo-block-setup lo-setup-done"><summary class="lo-h2 lo-setup-sum">Set Up Again / Sync Another Box</summary>' + steps + '</details>';
   }
 
-  // "Ready on your box" = how many of the tools obol uses are actually present - on PATH, cloned to ~/tools,
-  // staged to serve, or cached as a material. Counts the same way the reconciliation band does (isPresent over
-  // the registry) so the hero number and "Your Box" agree instead of showing two different "ready" totals.
+  // "Ready on your box" = how many of the automated/Kali tools obol uses are actually present - on PATH,
+  // cloned to ~/tools, staged to serve, or cached as a material. Any manual-only entries (e.manual) are excluded
+  // from the automated readiness denominator and surfaced separately in the reconciliation band when non-empty.
   function countSummary(prof) {
+    if (OBOL._arsenalSummary) return OBOL._arsenalSummary(prof).ready;
     var A = OBOL.ARSENAL || {}, seen = {}, n = 0;
     Object.keys(A).forEach(function (k) {
-      var e = A[k]; if (!e || seen[e.key]) return; seen[e.key] = 1;
+      var e = A[k]; if (!e || seen[e.key] || e.manual) return; seen[e.key] = 1;
       if (e.class === 'builtin' || isPresent(e, prof)) n++;   // builtins (shells/coreutils/target cmds) are always available
     });
     return n;
@@ -451,17 +460,21 @@
 
   function render() {
     var prof = OBOL.arsenal ? OBOL.arsenal.profileGet() : null;
-    var A = OBOL.ARSENAL || {}, total = 0, seen = {};
-    Object.keys(A).forEach(function (k) { if (A[k] && !seen[A[k].key]) { seen[A[k].key] = 1; total++; } });
-    var readyCount = prof ? countSummary(prof) : 0;
+    var sum = OBOL._arsenalSummary ? OBOL._arsenalSummary(prof) : null;
+    var total = sum ? sum.total : 0;
+    if (!sum) {
+      var A = OBOL.ARSENAL || {}, seen = {};
+      Object.keys(A).forEach(function (k) { if (A[k] && !seen[A[k].key] && !A[k].manual) { seen[A[k].key] = 1; total++; } });
+    }
+    var readyCount = prof ? (sum ? sum.ready : countSummary(prof)) : 0;
     var stagedCount = prof && prof.staged ? prof.staged.length : 0;
     var html = '<section class="coach lo-route">'
       + '<div class="coach-hero lo-hero"><div class="coach-hero-main">'
       + '<div class="coach-kicker">Step Zero · <strong>Your Attack Box</strong></div>'
       + '<h1 class="coach-h1">Loadout</h1>'
       + '<p class="coach-sub">' + (prof
-          ? 'OBOL knows your box, stages your transfer payloads in ~/.obol/arsenal/www, and tailors every command to the exact tool names, scripts, and wordlist paths on your disk.'
-          : 'Works on a brand-new Kali install or an already-configured box. The script locates tools, scripts, and wordlists you already have (leaving them where they are), copies or fetches missing payloads into ~/.obol/arsenal/www, and prints an inventory block so OBOL adapts every command to your exact paths.')
+          ? 'OBOL knows your box, stages your transfer payloads in <code>~/.obol/arsenal/www</code>, and tailors every command to the exact tool names, scripts, and wordlist paths on your disk.'
+          : 'Works on a brand-new Kali install or an already-configured box. The script locates tools, scripts, and wordlists you already have (leaving them where they are), copies or fetches missing payloads into <code>~/.obol/arsenal/www</code>, and prints an inventory block so OBOL adapts every command to your exact paths.')
       + '</p></div>'
       + '<div class="coach-metrics"><div class="metric metric-total"><span class="metric-n">' + total + '</span><span class="metric-l">Tools Obol Uses</span></div>'
       + (prof ? '<div class="metric metric-ready"><span class="metric-n">' + readyCount + '</span><span class="metric-l">Ready On Your Box</span></div>' : '')
@@ -503,7 +516,7 @@
   function mounted(ctx) {
     var mount = ctx.mount.querySelector('.lo-route') || ctx.mount;
     U.on(mount, 'click', '.btn-copy', function (e, t) {
-      U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(t.getAttribute('data-copy'), t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     U.on(mount, 'click', '.lo-download', function () { doDownload(mount); });
     U.on(mount, 'click', '.lo-find', function () { if (OBOL.palette && OBOL.palette.open) OBOL.palette.open(); });

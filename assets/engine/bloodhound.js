@@ -127,9 +127,9 @@
     return s.indexOf('S-1-5-21-') === 0 && !!BROAD_PRINCIPAL_RID[s.substring(s.lastIndexOf('-') + 1)];
   }
 
-  var BUILTIN_PRIV_RID_RE = /-(?:512|516|518|519|520|521|544)$/;
+  var BUILTIN_PRIV_RID_RE = /-(?:498|512|516|517|518|519|520|521|522|526|527|544|553)$/;
   var BUILTIN_PRIV_SID_RE = /^S-1-5-(?:9|18|19|20|32-544|32-548)$/i;
-  var BUILTIN_PRIV_NAME_RE = /^(?:DOMAIN ADMINS|ENTERPRISE ADMINS|SCHEMA ADMINS|ADMINISTRATORS|ACCOUNT OPERATORS|GROUP POLICY CREATOR OWNERS|ENTERPRISE DOMAIN CONTROLLERS|DOMAIN CONTROLLERS|READ-ONLY DOMAIN CONTROLLERS|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|NT AUTHORITY\\(?:SYSTEM|LOCAL SERVICE|NETWORK SERVICE))$/i;
+  var BUILTIN_PRIV_NAME_RE = /^(?:DOMAIN ADMINS|ENTERPRISE ADMINS|SCHEMA ADMINS|ADMINISTRATORS|ACCOUNT OPERATORS|KEY ADMINS|ENTERPRISE KEY ADMINS|CERT PUBLISHERS|GROUP POLICY CREATOR OWNERS|ENTERPRISE DOMAIN CONTROLLERS|DOMAIN CONTROLLERS|READ-ONLY DOMAIN CONTROLLERS|ENTERPRISE READ-ONLY DOMAIN CONTROLLERS|CLONEABLE DOMAIN CONTROLLERS|RAS AND IAS SERVERS|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|NT AUTHORITY\\(?:SYSTEM|LOCAL SERVICE|NETWORK SERVICE))$/i;
 
   function isBuiltinPrivilegedSid(sid, name) {
     var s = String(sid == null ? '' : sid).trim();
@@ -140,8 +140,8 @@
     return false;
   }
 
-  var OPERATOR_GOAL_RID_RE = /-(?:548|549|550|551)$/;
-  var OPERATOR_GOAL_NAME_RE = /^(?:ACCOUNT OPERATORS|SERVER OPERATORS|PRINT OPERATORS|BACKUP OPERATORS|DNSADMINS)$/i;
+  var OPERATOR_GOAL_RID_RE = /-(?:526|527|548|549|550|551)$/;
+  var OPERATOR_GOAL_NAME_RE = /^(?:ACCOUNT OPERATORS|SERVER OPERATORS|PRINT OPERATORS|BACKUP OPERATORS|DNSADMINS|KEY ADMINS|ENTERPRISE KEY ADMINS)$/i;
 
   function isOperatorGoalGroup(sid, name) {
     var s = String(sid == null ? '' : sid).trim();
@@ -1919,10 +1919,15 @@
       ownedInputNames = paths.slice();
       paths = ownedPaths(summary, paths);
     }
-    scope = scope || (summary.domain ? 'domain:' + summary.domain : 'domain:unknown');
+    function normDomainScope(sc) {
+      var s = String(sc || '').trim();
+      if (/^domain:/i.test(s)) return 'domain:' + s.slice(7).trim().toLowerCase();
+      return s;
+    }
+    scope = normDomainScope(scope || (summary.domain ? 'domain:' + String(summary.domain).trim().toLowerCase() : 'domain:unknown'));
     var out = [];
     function mk(kind, value, customScope) {
-      out.push(F.makeFact({ kind: kind, scope: customScope || scope, value: value, state: F.ProofState.SUPPORTED, source: 'bloodhound ingest' }));
+      out.push(F.makeFact({ kind: kind, scope: customScope ? normDomainScope(customScope) : scope, value: value, state: F.ProofState.SUPPORTED, source: 'bloodhound ingest' }));
     }
     mk('ad.graph.collected', {
       users: summary.users || 0,
@@ -1933,7 +1938,7 @@
     });
     if (summary.domain) mk('ad.domain_known', { name: summary.domain });
     (summary.domains || []).forEach(function (d) {
-      if (d && d !== summary.domain) mk('ad.domain_known', { name: d }, 'domain:' + d);
+      if (d && d !== summary.domain) mk('ad.domain_known', { name: d }, 'domain:' + String(d).trim().toLowerCase());
     });
     if (summary._graph && summary._graph.domain_sid) {
       mk('ad.domain_sid', { sid: summary._graph.domain_sid, domain: summary.domain || '' });
@@ -2114,7 +2119,8 @@
           var pKey = String(first.from || '').toUpperCase() + '|' + first.edge + '|' + String(tgtShort || tgt).toUpperCase();
           emittedAclLeadKeys[pKey] = 1;
           emittedAclLeadCount += 1;
-          mk('ad.acl_lead', {
+          var bhKind = String(first.to_kind || '').toLowerCase();
+          var bhLead = {
             tool: 'bloodhound',
             principal: first.from || '',
             right: first.edge,
@@ -2122,7 +2128,19 @@
             targets: tgtShort ? [tgtShort] : [],
             edge: first.edge,
             first_action: first
-          });
+          };
+          if (tgtShort) {
+            if (bhKind === 'groups' || bhKind === 'group') bhLead.group_targets = [tgtShort];
+            else if (bhKind === 'computers' || bhKind === 'computer' || /\$$/.test(tgtShort)) {
+              bhLead.computer_targets = [tgtShort];
+              if (/^(?:AllowedToAct|AddAllowedToAct|GenericAll|GenericWrite|WriteDacl|WriteOwner)$/i.test(first.edge)) bhLead.rbcd_targets = [tgtShort];
+              if (/^(?:AddKeyCredentialLink|GenericAll|GenericWrite)$/i.test(first.edge)) bhLead.key_cred_targets = [tgtShort];
+            } else {
+              bhLead.user_targets = [tgtShort];
+              if (/^(?:AddKeyCredentialLink|GenericAll|GenericWrite|AllExtendedRights)$/i.test(first.edge)) bhLead.key_cred_targets = [tgtShort];
+            }
+          }
+          mk('ad.acl_lead', bhLead);
         }
         if ((first && first.edge === 'ReadGMSAPassword') || shortestHops.some(function (h) { return h.edge === 'ReadGMSAPassword'; })) {
           mk('ad.gmsa', { tool: 'bloodhound', edge: 'ReadGMSAPassword', target: tgt });
@@ -2169,14 +2187,42 @@
         if (s0 && !directOwnedMap[s0]) { directOwnedMap[s0] = 1; directOwnedSids.push(s0); }
       });
       var ownedGroupMap = gRef && directOwnedSids.length ? memberGroupClosure(gRef, directOwnedSids) : {};
+      var controllableMap = {};
+      if (directOwnedSids.length) {
+        var ctlAdj = {};
+        if (gRef && Array.isArray(gRef.members)) {
+          gRef.members.forEach(function (me) {
+            if (me && me[0] && me[1]) (ctlAdj[me[0]] = ctlAdj[me[0]] || []).push(me[1]);
+          });
+        }
+        rawAclEdges.forEach(function (ce) {
+          if (Array.isArray(ce) && ce.length >= 3 && ce[0] && ce[2] && aclLeadRights[ce[1]]) {
+            (ctlAdj[ce[0]] = ctlAdj[ce[0]] || []).push(ce[2]);
+          }
+        });
+        var ctlQueue = directOwnedSids.slice();
+        Object.keys(ownedGroupMap).forEach(function (gs) {
+          if (gs && !directOwnedMap[gs]) { controllableMap[gs] = 1; ctlQueue.push(gs); }
+        });
+        for (var cqi = 0; cqi < ctlQueue.length && cqi < 2000; cqi++) {
+          var cNode = ctlQueue[cqi];
+          (ctlAdj[cNode] || []).forEach(function (nxt) {
+            if (!nxt || directOwnedMap[nxt] || controllableMap[nxt]) return;
+            if (gAdminSet[nxt] || isBuiltinPrivilegedSid(nxt, gNames[nxt])) return;
+            controllableMap[nxt] = 1;
+            ctlQueue.push(nxt);
+          });
+        }
+      }
       var candidates = [];
+      var unownedAclPaths = [];
       rawAclEdges.forEach(function (e) {
         if (!Array.isArray(e) || e.length < 3) return;
         var src = e[0], right = e[1], dst = e[2];
         if (!src || !dst || src === dst || !aclLeadRights[right]) return;
         var dstType = gTypes[dst] || '';
         if (dstType === 'ous' || dstType === 'containers') return;
-        if (/-(?:500|502)$/i.test(src)) return;
+        if (/-(?:500|502|526|527)$/i.test(src) && !directOwnedMap[src] && !ownedGroupMap[src]) return;
         if (gDcMap[src] || (gNames[src] && gDcMap[String(gNames[src]).toUpperCase()])) return;
         if (gAdminSet[src] || isBuiltinPrivilegedSid(src, gNames[src])) return;
         var cSrc = canonicalWellKnownSid(src);
@@ -2187,12 +2233,22 @@
         var dstShort = String(dstFull || '').split('@')[0].trim();
         if (!srcShort || !dstShort) return;
         if (/^S-1-\d+-/i.test(srcShort) || /^S-1-\d+-/i.test(dstShort)) return;
-        var prio = directOwnedMap[src] ? 0 : (ownedGroupMap[src] ? 1 : 2);
+        var isBroadAuthGroup = directOwnedSids.length > 0 && (cSrc === 'S-1-5-11' || cSrc === 'S-1-1-0' || /-513$/i.test(src));
+        var prio = directOwnedMap[src] ? 0
+          : ((ownedGroupMap[src] || isBroadAuthGroup) ? 1
+            : (controllableMap[src] ? 2 : 3));
+        if (!directOwnedSids.length || prio > 2) {
+          if (unownedAclPaths.length < 20) {
+            unownedAclPaths.push({ principal: srcShort, right: right, target: dstShort });
+          }
+          return;
+        }
         candidates.push({
           prio: prio,
           rank: edgeRank(right),
           srcShort: srcShort,
           dstShort: dstShort,
+          dstType: dstType,
           right: right
         });
       });
@@ -2207,13 +2263,32 @@
         if (emittedAclLeadKeys[cKey]) continue;
         emittedAclLeadKeys[cKey] = 1;
         emittedAclLeadCount += 1;
-        mk('ad.acl_lead', {
+        var candLead = {
           tool: 'bloodhound',
           principal: cand.srcShort,
           right: cand.right,
           edge: cand.right,
           target: cand.dstShort,
           targets: [cand.dstShort]
+        };
+        var ctLow = String(cand.dstType || '').toLowerCase();
+        if (ctLow === 'groups' || ctLow === 'group') candLead.group_targets = [cand.dstShort];
+        else if (ctLow === 'computers' || ctLow === 'computer' || /\$$/.test(cand.dstShort)) {
+          candLead.computer_targets = [cand.dstShort];
+          candLead.key_cred_targets = [cand.dstShort];
+          candLead.rbcd_targets = [cand.dstShort];
+        } else {
+          candLead.user_targets = [cand.dstShort];
+          if (/^(?:AddKeyCredentialLink|GenericAll|GenericWrite|AllExtendedRights)$/i.test(cand.right)) candLead.key_cred_targets = [cand.dstShort];
+        }
+        mk('ad.acl_lead', candLead);
+      }
+      if (!emittedAclLeadCount && unownedAclPaths.length) {
+        mk('ad.acl_paths', {
+          tool: 'bloodhound',
+          edges: unownedAclPaths,
+          count: unownedAclPaths.length,
+          unowned: true
         });
       }
     }

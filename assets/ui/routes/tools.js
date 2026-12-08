@@ -30,14 +30,14 @@
     ['400', 'phpass'], ['300', 'mysql-sha1'], ['200', 'mysql'], ['131', 'mssql'], ['132', 'mssql05'], ['1731', 'mssql12'],
     ['13400', 'keepass'], ['11600', '7z'], ['13000', 'rar5'], ['12500', 'rar'],
     ['5400', 'ike'], ['101', 'nsldap'], ['111', 'ssha'], ['112', 'oracle11'],
-    ['10500', 'pdf'], ['13600', 'zip'], ['17200', 'pkzip'], ['22911', 'ssh'],
+    ['10500', 'pdf'], ['13600', 'zip'], ['17200', 'pkzip'], ['22911', 'ssh'], ['31300', 'timeroast'],
   ];
   // Captured hash facts -> the hashcat -m mode to pre-pick, so the Crack Hashes tool opens already set to
   // the hash you actually hold (an AS-REP roast, a Kerberoast ticket, a dumped NT hash). Roast hashes that
   // beg to be cracked rank first. Respects any mode the operator set by hand.
   var HASH_FACT_MODE = [
     ['hash.asrep', '18200'], ['hash.tgs', '13100'], ['hash.netntlmv2', '5600'], ['hash.netntlm', '5500'],
-    ['hash.ntlm', '1000'], ['hash.krbtgt', '1000'], ['hash.mscache', '2100'], ['hash.ike_psk', '5400'],
+    ['hash.timeroast', '31300'], ['hash.mssql12', '1731'], ['hash.mssql05', '132'], ['hash.mssql', '131'], ['hash.ntlm', '1000'], ['hash.krbtgt', '1000'], ['hash.mscache', '2100'], ['hash.ike_psk', '5400'],
   ];
   function hcModeToJohn(mode) { for (var i = 0; i < HASH_XWALK.length; i++) if (HASH_XWALK[i][0] === String(mode)) return HASH_XWALK[i][1]; return null; }
   function johnFormatToHc(fmt) { for (var i = 0; i < HASH_XWALK.length; i++) if (HASH_XWALK[i][1] === String(fmt)) return HASH_XWALK[i][0]; return null; }
@@ -113,6 +113,23 @@
   function focusItems() {
     var items = [];
     var inStation = stationBuilderIds();
+    var nxcCat = (TK && TK.nxcStationCatalog) ? TK.nxcStationCatalog() : null;
+    if (nxcCat) {
+      items.push({
+        key: 'station:nxc-station',
+        group: 'Stations',
+        label: nxcCat.title,
+        sum: nxcCat.job,
+        kind: 'nxc-station',
+        id: 'nxc-station',
+        hue: 'lane-creds',
+        uses: 'nxc netexec smb ldap winrm mssql rdp ssh ftp wmi vnc nfs'
+      });
+    }
+    var potCat = (TK && TK.potatoStationCatalog) ? TK.potatoStationCatalog() : null;
+    if (potCat) {
+      items.push({ key: 'station:potato-station', group: 'Stations', label: potCat.title, sum: potCat.job, kind: 'potato-station', id: 'potato-station', hue: 'lane-privesc', uses: 'godpotato printspoofer sweetpotato juicypotatong potato seimpersonate' });
+    }
     (TK && TK.stations ? TK.stations() : []).forEach(function (s) {
       if (!TK.stationBuilders(s).length) return;
       items.push({ key: 'station:' + s.id, group: 'Stations', label: s.title, sum: s.job, kind: 'station', id: s.id, hue: 'lane-' + s.hue });
@@ -120,17 +137,29 @@
     items.push({ key: 'kit:shell', group: 'Access Kits', label: 'Get A Shell', sum: 'Download a listener kit filled with your LHOST and LPORT.', kind: 'shell', hue: 'lane-shells' });
     if (OBOL.pivotStationUI) items.push({ key: 'kit:pivot', group: 'Access Kits', label: 'Pivot And Tunnel', sum: 'Download both halves of a tunnel, filled from your engagement.', kind: 'pivot', hue: 'lane-pivot' });
     var byCat = {};
-    equippedBuilders().forEach(function (b) { if (inStation[b.id]) return; (byCat[b.category] = byCat[b.category] || []).push(b); });
-    Object.keys(byCat).forEach(function (c) { byCat[c].sort(function (a, b) { return a.title.localeCompare(b.title); }); });
+    equippedBuilders().forEach(function (b) {
+      if (inStation[b.id]) return;
+      (byCat[b.category] = byCat[b.category] || []).push({ b: b, slot: '' });
+      (b.alsoInCategories || []).forEach(function (extraCat) {
+        (byCat[extraCat] = byCat[extraCat] || []).push({ b: b, slot: extraCat });
+      });
+    });
+    Object.keys(byCat).forEach(function (c) { byCat[c].sort(function (a, b) { return a.b.title.localeCompare(b.b.title); }); });
     CATS.forEach(function (c) {
       if (!byCat[c.id] || !byCat[c.id].length) return;
-      byCat[c.id].forEach(function (b) { items.push({ key: 'tool:' + b.id, group: c.label, label: b.title, sum: b.summary, kind: 'tool', id: b.id, hue: catLane(c.id), exec: b.executionContext || 'any', uses: (b.equips || []).join(' ') }); });
+      byCat[c.id].forEach(function (entry) {
+        var b = entry.b;
+        var keySuffix = entry.slot ? (':' + entry.slot) : '';
+        items.push({ key: 'tool:' + b.id + keySuffix, group: c.label, label: b.title, sum: b.summary, kind: 'tool', id: b.id, hue: catLane(c.id), exec: b.executionContext || 'any', uses: (b.equips || []).join(' ') });
+      });
     });
     return items;
   }
   // The card markup for a focus item, rendered open, so the existing mountCardBody dispatch can mount it.
   function focusCardHtml(item, factKinds, openId) {
     if (!item) return '';
+    if (item.kind === 'nxc-station') return nxcStationCard(true);
+    if (item.kind === 'potato-station') return potatoStationCard(true);
     if (item.kind === 'shell') return shellStationCard(true);
     if (item.kind === 'pivot') return OBOL.pivotStationUI ? OBOL.pivotStationUI.card(true) : '';
     if (item.kind === 'station') { var s = TK.stationById(item.id); return s ? stationCard(s, openId || item.id, factKinds) : ''; }
@@ -153,6 +182,9 @@
   function resolveFocusKey(items, openId, saved) {
     function present(k) { return items.some(function (it) { return it.key === k; }); }
     if (openId) {
+      if ((openId === 'nxc-station' || openId === 'netexec' || openId === 'nxc') && present('station:nxc-station')) {
+        return 'station:nxc-station';
+      }
       var hit = items.filter(function (it) {
         return it.id === openId || it.key === 'tool:' + openId || it.key === 'station:' + openId
           || (openId === 'shell' && it.kind === 'shell') || (openId === 'pivot' && it.kind === 'pivot');
@@ -372,12 +404,12 @@
   function primaryField(builder) {
     var fields = builder.fields || [];
     for (var i = 0; i < PRIMARY_IDS.length; i++) {
-      // 2 to 8 options: enough to be a real switch, few enough to chip. A big list (hashcat's 55 modes)
-      // stays a select in All Options and is driven by recipes / auto-detect instead.
+      // 2 to 12 options: enough to be a real switch (including NetExec's 10 protocols), few enough to chip.
+      // A big list (hashcat's 55 modes) stays a select in All Options and is driven by recipes / auto-detect instead.
       var f = fields.filter(function (x) {
         if (x.visibleWhen) return false;
         var n = (x.options || []).length;
-        return x.id === PRIMARY_IDS[i] && x.type === 'select' && n >= 2 && n <= 8;
+        return x.id === PRIMARY_IDS[i] && x.type === 'select' && n >= 2 && n <= 12;
       })[0];
       if (f) return f;
     }
@@ -418,27 +450,77 @@
     return lab + '<input type="' + t + '" id="' + esc(fid) + '" data-needs-field="' + esc(field.id) + '"' + sl.attr + ' value="' + esc(value == null ? '' : value) + '"' + ph + ' autocomplete="off" spellcheck="false">' + sl.html;
   }
 
+  function stagingEntries() {
+    var raw = OBOL.TOOL_STAGING;
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+      return raw.map(function (it) {
+        return { id: it.id || it.tool || '', file: it.file || it.filename || it.name || '', os: it.os || '', name: it.name || it.tool || it.id || '' };
+      }).filter(function (x) { return Boolean(x.file); });
+    }
+    if (typeof raw === 'object') {
+      return Object.keys(raw).map(function (k) {
+        var it = raw[k] || {};
+        return { id: k, file: it.file || it.filename || k, os: it.os || '', name: it.name || k };
+      }).filter(function (x) { return Boolean(x.file); });
+    }
+    return [];
+  }
+
+  function stagingPickerHtml(builder) {
+    if (!builder || builder.id !== 'tb-file-transfer-helper') return '';
+    var list = stagingEntries();
+    if (!list.length) return '';
+    var opts = '<option value="">-- Quick-pick a pre-staged payload from ~/.obol/arsenal/www (' + list.length + ' binaries) --</option>'
+      + list.map(function (item) {
+        return '<option value="' + attr(item.file) + '" data-os="' + attr(item.os || '') + '">' + esc(item.file + ' (' + (item.os || 'any') + ' - ' + (item.name || item.id) + ')') + '</option>';
+      }).join('');
+    return '<div class="tb-staging-bar"><label class="tb-engines-lab">Arsenal Quick-Pick</label>'
+      + '<select class="tb-staging-pick" aria-label="Select staged Arsenal payload">' + opts + '</select>'
+      + '<a class="bind-chip" href="#/workbench/transfer">Open Transfer Studio in Workbench -&gt;</a></div>';
+  }
+
   function panelBody(builder, values, activeRecipe) {
     // Protocol / mode chips LEAD, then the recipes relevant to that choice, then Fill These, then All
     // Options: pick the protocol first and only its recipes and fields follow (the funnel the owner wants).
+    var crossLink = '';
+    if (builder.id === 'tb-msfvenom' || builder.id === 'tb-nc-penelope') {
+      crossLink = '<div class="tb-cross-bar"><a class="bind-chip" href="#/workbench/revshell">Open Reverse Shell Studio in Workbench -&gt;</a></div>';
+    } else if (builder.id === 'tb-chisel' || builder.id === 'tb-ligolo-ng' || builder.id === 'tb-ssh-plink' || builder.id === 'tb-proxychains') {
+      crossLink = '<div class="tb-cross-bar"><a class="bind-chip" href="#/workbench/pivot">Open Pivot Planner in Workbench -&gt;</a></div>';
+    } else if (builder.id === 'tb-nxc') {
+      crossLink = '<div class="tb-cross-bar"><a class="bind-chip" href="#/tools/nxc-station">Open 4-Zone NetExec Station -&gt;</a><a class="bind-chip" href="#/workbench/spray">Open Spray Planner in Workbench -&gt;</a><span class="tb-hint">Synchronized live with the Flagship NetExec Station across Credentials and Active Directory tabs.</span></div>';
+    }
     return '<div class="tb-panel">'
       + modeChipsHtml(builder, values)
       + toggleChipsHtml(builder, values)
       + recipeTiles(builder, activeRecipe)
+      + stagingPickerHtml(builder)
+      + crossLink
+      + '<div class="tb-guard-banners"></div>'
       + '<div class="tb-preview cmd"><div class="cmd-head"><span class="cmd-tag">' + esc((builder.equips && builder.equips[0]) || builder.tool) + '</span>'
         + '<span class="cmd-variant tb-recipe-name-live"></span>'
+        + '<span class="tb-badge tb-badge-unbound tb-unbound-pill" hidden>Unbound Example Preview</span>'
         + '<span class="cmd-spacer"></span>'
         + '<button type="button" class="btn-copy tb-editbtn" title="Edit the command by hand">edit</button>'
         + '<button type="button" class="btn-copy tb-reset" title="Restore the generated command">reset</button>'
         + '<button type="button" class="btn-copy tb-copy" title="Copy command">copy</button></div>'
         + '<pre class="cmd-run tb-render" title="Click to edit"><code class="tb-code"></code></pre>'
         + '<textarea class="tb-edit" spellcheck="false" aria-label="Editable command" rows="2"></textarea></div>'
+      + '<details class="tb-ingest-drawer">'
+        + '<summary class="tb-ingest-sum">Paste Output -&gt; Ingest to Target</summary>'
+        + '<div class="tb-ingest-body">'
+        + '<textarea class="tb-input tb-ingest-text" rows="3" placeholder="Paste terminal output from running this command to mint facts on the active target..."></textarea>'
+        + '<div class="tb-ingest-actions">'
+        + '<button type="button" class="btn-primary tb-ingest-btn">Ingest to Target</button>'
+        + '<span class="tb-hint tb-ingest-receipt"></span>'
+        + '</div></div></details>'
       + '<div class="tb-needs" hidden></div>'
       + glossHtml('', builder)
       + '<details class="tb-allopts"><summary>All Switches <span class="tb-hint">every documented switch, grouped</span></summary>'
         + '<div class="tb-optfind"><input type="search" class="tb-optfilter" placeholder="Find A Switch (mask, rule, username, proxy, ...)" aria-label="Find a switch" autocomplete="off" spellcheck="false"><span class="tb-optfind-none tb-hint" hidden>No option matches that.</span></div>'
         + formHtml(builder, values) + '</details>'
-      + '<p class="tb-foot">Obol builds the command from the controls you set and never runs it. The box above is editable: tune it, copy it, and run it yourself in an authorized lab, then paste the output into Evidence.</p>'
+      + '<p class="tb-foot">Obol builds the command from the controls you set and never runs it. The box above is editable: tune it, copy it, and run it yourself in an authorized lab, then paste the output into the drawer above or Evidence.</p>'
       + '</div>';
   }
 
@@ -501,19 +583,53 @@
     } catch (e) { return false; }
   }
   function shellParams(bodyEl) {
+    var activeEng = OBOL.store.active() || null;
     var manual = OBOL.bind && OBOL.bind.isManual && OBOL.bind.isManual();
-    var p = manual ? {} : ((OBOL.store.active() || {}).params || {});
+    var p = manual ? {} : ((activeEng && activeEng.params) || {});
+    var tgt = manual ? '' : String(p.target || p.rhost || (activeEng && activeEng.activeTarget) || '').trim();
+    var tFacts = { facts: [] };
+    try {
+      if (tgt && OBOL.store && typeof OBOL.store.factSetForTarget === 'function') tFacts = OBOL.store.factSetForTarget(tgt);
+      else if (OBOL.store && typeof OBOL.store.factSet === 'function') tFacts = OBOL.store.factSet();
+    } catch (e) {}
+    var defPort = (OBOL.ports && OBOL.ports.DEFAULT_LPORT) || '443';
+    var lpInfo = (!manual && OBOL.ports && OBOL.ports.resolveLport)
+      ? OBOL.ports.resolveLport(activeEng, tFacts, { target: tgt, paramLport: p.lport })
+      : { port: p.lport || defPort, rotatedFrom: '', needsSudo: true };
+    var preferInBand = Boolean(!manual && OBOL.ports && OBOL.ports.shouldPreferInBand && OBOL.ports.shouldPreferInBand(activeEng, tFacts, tgt));
+    var pe = (OBOL.command && OBOL.command.PREVIEW_EXAMPLES) || {};
     var lhEl = bodyEl && bodyEl.querySelector ? bodyEl.querySelector('.shk-lhost') : null;
     var lpEl = bodyEl && bodyEl.querySelector ? bodyEl.querySelector('.shk-lport') : null;
-    var lh = lhEl ? lhEl.value.trim() : (p.lhost || '');
-    var lp = lpEl ? lpEl.value.trim() : (p.lport || '4444');
-    return { lhost: lh, lport: lp || '4444' };
+    var rawLh = lhEl ? lhEl.value.trim() : (p.lhost || '');
+    var rawLp = lpEl ? lpEl.value.trim() : (lpInfo.port || defPort);
+    var unbound = Boolean(manual || !activeEng || (!rawLh && !tgt));
+    var finalLp = rawLp || lpInfo.port || defPort;
+    var entries = (activeEng && activeEng.ports && activeEng.ports.entries) || {};
+    var pEntry = entries[String(finalLp)] || null;
+    var portProtectedConflict = Boolean(pEntry && pEntry.protected && (!tgt || !pEntry.target || pEntry.target !== tgt));
+    var examMode = Boolean(activeEng && (activeEng.examMode === true || (activeEng.params && activeEng.params.examMode === true) || /oscp/i.test(String(activeEng.platform || activeEng.profile || ''))));
+    var isWinTarget = Boolean((tFacts && typeof tFacts.has === 'function' && (tFacts.has('os.windows') || tFacts.has('foothold.windows')))
+      || (activeEng && Array.isArray(activeEng.targets) && tgt && activeEng.targets.some(function (tg) { return tg && tg.ip === tgt && /win/i.test(String(tg.os || '')); })));
+    return {
+      lhost: rawLh,
+      effectiveLhost: rawLh || (pe.lhost || '198.51.100.5'),
+      lport: finalLp,
+      resolvedLport: lpInfo.port || defPort,
+      rotatedFrom: lpInfo.rotatedFrom || '',
+      preferInBand: preferInBand,
+      portProtectedConflict: portProtectedConflict,
+      portOwnerLabel: pEntry ? (pEntry.label || pEntry.owner || pEntry.role || '') : '',
+      target: tgt,
+      unbound: unbound,
+      examMode: examMode,
+      os: isWinTarget ? 'windows' : ''
+    };
   }
   function shellStationCard(open) {
     return '<article class="tool-card station-card shell-station lane-shells' + (open ? ' open' : '') + '" data-station-id="shell">'
       + '<div class="tool-card-head" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
       + '<div class="tool-card-title"><span class="station-badge">Kit</span><span class="tool-card-name">Get A Shell</span><span class="tool-card-chev" aria-hidden="true">▾</span></div>'
-      + '<p class="tool-card-sum">Download a listener kit: one .sh that prints every payload filled with your LHOST and LPORT, the PowerShell -EncodedCommand, and the TTY upgrade, then listens.</p></div>'
+      + '<p class="tool-card-sum">Download a listener kit: one .sh that prints every payload filled with your LHOST and OBOL.ports-resolved LPORT (443 default), the PowerShell -EncodedCommand, and the TTY upgrade, then listens.</p></div>'
       + '<div class="tool-body"></div></article>';
   }
   function mountShellStation(body) {
@@ -525,8 +641,6 @@
     }
     body._obolMounted = true;
     var SK = OBOL.shellkit;
-    // Encoding for the Linux one-liners: Raw, Base64 runner (quoting-proof delivery), or URL-encoded
-    // (to inject through a parameter). Windows payloads keep the dedicated -EncodedCommand button.
     var ENC_MODES = [{ id: 'raw', label: 'Raw' }, { id: 'b64', label: 'Base64' }, { id: 'url', label: 'URL' }];
     function encMode() { var m = ((OBOL.store.active() || {}).ui || {}).shellEnc || 'raw'; return ENC_MODES.some(function (e) { return e.id === m; }) ? m : 'raw'; }
     function draw() {
@@ -534,12 +648,13 @@
       var catchers = SK.catchers();
       var cur = ((OBOL.store.active() || {}).ui || {}).shellCatcher || 'nc';
       if (!catchers.some(function (c) { return c.id === cur; })) cur = 'nc';
+      var activeCatcher = catchers.filter(function (c) { return c.id === cur; })[0] || catchers[0];
       var catEl = catchers.map(function (c) { return '<button type="button" class="tb-engine' + (c.id === cur ? ' on' : '') + '" data-catcher="' + esc(c.id) + '" title="' + attr(c.teach) + '">' + esc(c.label) + '</button>'; }).join('');
-      var teach = (catchers.filter(function (c) { return c.id === cur; })[0] || catchers[0]).teach;
+      var teach = activeCatcher.teach;
+      var listenerCmd = SK.listenerCommand ? SK.listenerCommand(cur, sp.lport, sp.effectiveLhost, { os: sp.os }) : activeCatcher.cmd(sp.lport, sp.effectiveLhost, { os: sp.os });
       var em = encMode();
-      var pays = SK.payloads(sp.lhost || 'LHOST', sp.lport || '4444');
+      var pays = SK.payloads(sp.effectiveLhost, sp.lport);
       var payRows = pays.map(function (p) {
-        // Only the Linux shells are safe to base64/url wrap; leave Windows PowerShell as-is.
         var shown = (p.os === 'linux' && em !== 'raw' && SK.encodePayload) ? SK.encodePayload(p.cmd, em) : p.cmd;
         var encBadge = (p.os === 'linux' && em !== 'raw') ? '<span class="shk-enc-badge">' + esc(em) + '</span>' : '';
         return '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-name">' + esc(p.name) + '</span><span class="shk-pay-os ' + esc(p.os) + '">' + esc(p.os) + '</span>' + encBadge
@@ -549,9 +664,10 @@
       var encToggle = '<div class="shk-enc"><span class="tb-engines-lab">Encode Linux Payloads</span>'
         + ENC_MODES.map(function (e) { return '<button type="button" class="tb-engine shk-encbtn' + (e.id === em ? ' on' : '') + '" data-enc="' + esc(e.id) + '">' + esc(e.label) + '</button>'; }).join('')
         + '<span class="tb-engine-teach">' + (em === 'b64' ? 'Delivered as echo B64 | base64 -d | bash, so quoting cannot break it.' : em === 'url' ? 'Percent-encoded to inject through a URL or form parameter.' : 'The plain one-liner.') + '</span></div>';
-      var enc = SK.psEncodedCommand(sp.lhost || 'LHOST', sp.lport || '4444');
-      var mvRows = (SK.msfvenom ? SK.msfvenom(sp.lhost || 'LHOST', sp.lport || '4444') : []).map(function (m) {
-        return '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-name">' + esc(m.name) + '</span><span class="shk-pay-os ' + esc(m.os) + '">' + esc(m.os) + '</span>'
+      var enc = SK.psEncodedCommand(sp.effectiveLhost, sp.lport);
+      var mvRows = (SK.msfvenom ? SK.msfvenom(sp.effectiveLhost, sp.lport, { examMode: sp.examMode }) : []).map(function (m) {
+        var metBadge = m.examRestricted ? '<span class="tb-badge tb-badge-warn">' + esc(m.examBadge || 'OSCP+ 1-Target Metasploit Restriction') + '</span>' : '';
+        return '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-name">' + esc(m.name) + '</span><span class="shk-pay-os ' + esc(m.os) + '">' + esc(m.os) + '</span>' + metBadge
           + '<button type="button" class="bind-chip shk-copy" data-copy="' + attr(m.cmd) + '">copy</button></div>'
           + '<code class="shk-pay-cmd">' + esc(m.cmd) + '</code><span class="shk-pay-note">' + esc(m.note) + '</span></div>';
       }).join('');
@@ -564,24 +680,60 @@
           + '<code class="shk-pay-cmd">' + esc(w.code) + '</code><span class="shk-pay-note">' + esc(w.note) + '</span></div>';
       }).join('');
       var tty = SK.ttyUpgrade().map(function (l) { return esc(l); }).join('\n');
+
+      var banners = '';
+      if (sp.unbound) {
+        banners += '<div class="tb-info"><span class="tb-badge tb-badge-unbound">Unbound Example Preview</span> Showing RFC 5737 preview LHOST (<code>' + esc(sp.effectiveLhost) + '</code>) and default callback port <code>:' + esc(sp.lport) + '</code>. Set LHOST above or bind an engagement.</div>';
+      }
+      if (sp.preferInBand) {
+        banners += '<div class="tb-warn"><strong>In-Band (Zero Outbound) Posture Active:</strong> Outbound TCP egress from <code>' + esc(sp.target || 'target') + '</code> is blocked. Outbound reverse shells will stall; prefer an interactive Web Shell below, bind shell, or existing WinRM/SSH session.</div>';
+      }
+      if (sp.portProtectedConflict) {
+        banners += '<div class="tb-warn"><strong>Protected Port Conflict:</strong> Local port <code>:' + esc(sp.lport) + '</code> is locked as <strong>Protected</strong> (' + esc(sp.portOwnerLabel || 'active session') + '). <button type="button" class="bind-chip shk-rotate-port" data-port="' + attr(sp.resolvedLport) + '">Rotate to :' + esc(sp.resolvedLport) + '</button></div>';
+      }
+      if (activeCatcher.examRestricted) {
+        banners += '<div class="tb-warn"><span class="tb-badge tb-badge-warn">OSCP+ 1-Target Metasploit Restriction</span> ' + esc(activeCatcher.examWarning || SK.EXAM_MSF_WARNING || '') + '</div>';
+      }
+
+      var ingestDrawer = '<details class="tb-ingest-drawer shk-ingest-drawer">'
+        + '<summary class="tb-ingest-sum">Paste Output -&gt; Ingest to Target</summary>'
+        + '<div class="tb-ingest-body">'
+        + '<textarea class="tb-input shk-ingest-text" rows="3" placeholder="Paste caught shell output (id, whoami /all, ipconfig) here to mint foothold and port-lock facts..."></textarea>'
+        + '<div class="tb-ingest-actions">'
+        + '<button type="button" class="btn-primary shk-ingest-btn">Ingest to Target</button>'
+        + '<span class="tb-hint shk-ingest-receipt"></span>'
+        + '</div></div></details>';
+
       body.innerHTML = '<div class="shk">'
-        + '<div class="shk-lh"><label>LHOST <input class="shk-lhost" value="' + attr(sp.lhost) + '" placeholder="10.10.14.5" spellcheck="false"></label>'
-        + '<label>LPORT <input class="shk-lport" value="' + attr(sp.lport) + '" placeholder="4444" spellcheck="false"></label></div>'
+        + banners
+        + '<div class="shk-lh"><label>LHOST <input class="shk-lhost" value="' + attr(sp.lhost) + '" placeholder="198.51.100.5" spellcheck="false"></label>'
+        + '<label>LPORT <input class="shk-lport" value="' + attr(sp.lport) + '" placeholder="443" spellcheck="false"></label>'
+        + '<a class="bind-chip" href="#/workbench/revshell">Open Reverse Shell Studio in Workbench -&gt;</a></div>'
         + '<div class="station-engines"><span class="tb-engines-lab">Catcher</span>' + catEl + '<span class="tb-engine-teach">' + esc(teach) + '</span></div>'
+        + '<div class="shk-pay shk-listener-box"><div class="shk-pay-h"><span class="shk-pay-name">Kali Listener Command</span><span class="shk-pay-os linux">kali</span>'
+        + '<button type="button" class="bind-chip shk-copy shk-listener-copy" data-copy="' + attr(listenerCmd) + '">copy listener</button></div>'
+        + '<code class="shk-pay-cmd shk-listener-cmd">' + esc(listenerCmd) + '</code></div>'
         + '<div class="shk-actions"><button type="button" class="shk-dl">Download Kit (.sh)</button>'
         + '<button type="button" class="bind-chip shk-copyenc" data-copy="' + attr(enc) + '">Copy PowerShell -EncodedCommand</button>'
         + '<span class="tb-hint">OBOL writes it; you run it on your own box. Nothing executes here.</span></div>'
+        + ingestDrawer
         + encToggle
         + '<div class="shk-sec-lab">Reverse Shells</div><div class="shk-pays">' + payRows + '</div>'
         + '<div class="shk-sec-lab">MSFVenom Payload Files</div><div class="shk-pays">' + mvRows + '</div>'
         + '<div class="shk-sec-lab">Web Shells (Drop And Browse)</div><div class="shk-pays">' + wsRows + '</div>'
-        + '<div class="tb-gloss"><div class="tb-gloss-lab">After You Catch It: Upgrade The TTY</div><pre class="shk-tty">' + tty + '</pre></div>'
+        + '<div class="tb-gloss"><div class="tb-gloss-lab">After You Catch It: Upgrade The TTY (Linux PTY &amp; Windows ConPTY)</div><pre class="shk-tty">' + tty + (SK.winTtyUpgrade ? ('\n\n# Windows Interactive ConPTY:\n' + SK.winTtyUpgrade(sp.effectiveLhost, sp.lport, sp.httpPort || '80').map(esc).join('\n')) : '') + '</pre></div>'
         + '</div>';
     }
     function updateCommands() {
       var sp = shellParams(body);
+      var cur = ((OBOL.store.active() || {}).ui || {}).shellCatcher || 'nc';
+      var lCmd = SK.listenerCommand ? SK.listenerCommand(cur, sp.lport, sp.effectiveLhost, { os: sp.os }) : SK.catcherById(cur).cmd(sp.lport, sp.effectiveLhost, { os: sp.os });
+      var lCmdEl = body.querySelector('.shk-listener-cmd');
+      var lBtnEl = body.querySelector('.shk-listener-copy');
+      if (lCmdEl) lCmdEl.textContent = lCmd;
+      if (lBtnEl) lBtnEl.setAttribute('data-copy', lCmd);
       var em = encMode();
-      var pays = SK.payloads(sp.lhost || 'LHOST', sp.lport || '4444');
+      var pays = SK.payloads(sp.effectiveLhost, sp.lport);
       var allPaySecs = body.querySelectorAll('.shk-pays');
       if (allPaySecs.length) {
         var pRows = allPaySecs[0].querySelectorAll('.shk-pay');
@@ -597,12 +749,12 @@
       }
       var encBtn = body.querySelector('.shk-copyenc');
       if (encBtn) {
-        var enc = SK.psEncodedCommand(sp.lhost || 'LHOST', sp.lport || '4444');
+        var enc = SK.psEncodedCommand(sp.effectiveLhost, sp.lport);
         encBtn.setAttribute('data-copy', enc);
       }
       if (allPaySecs.length > 1 && SK.msfvenom) {
         var mvRows = allPaySecs[1].querySelectorAll('.shk-pay');
-        var mvs = SK.msfvenom(sp.lhost || 'LHOST', sp.lport || '4444');
+        var mvs = SK.msfvenom(sp.effectiveLhost, sp.lport, { examMode: sp.examMode });
         mvs.forEach(function (m, idx) {
           if (mvRows[idx]) {
             var cEl = mvRows[idx].querySelector('.shk-pay-cmd');
@@ -622,9 +774,46 @@
       OBOL.store.update(function (eng) { eng.params = eng.params || {}; eng.params.lport = t.value.trim(); }, 'params');
       updateCommands();
     });
+    U.on(body, 'click', '.shk-rotate-port', function (e, t) {
+      var np = t.getAttribute('data-port') || '443';
+      OBOL.store.update(function (eng) { eng.params = eng.params || {}; eng.params.lport = np; }, 'params');
+      draw();
+    });
     U.on(body, 'click', '.shk-encbtn', function (e, t) { OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.shellEnc = t.getAttribute('data-enc'); }, 'shell-enc'); draw(); });
     U.on(body, 'click', '.tb-engine:not(.shk-encbtn)', function (e, t) { if (!t.getAttribute('data-catcher')) return; OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.shellCatcher = t.getAttribute('data-catcher'); }, 'shell-catcher'); draw(); });
-    U.on(body, 'click', '.shk-copy, .shk-copyenc', function (e, t) { U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); }); });
+    U.on(body, 'click', '.shk-copy, .shk-copyenc', function (e, t) {
+      var cmd = t.getAttribute('data-copy') || '';
+      var sp = shellParams(body);
+      if (OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
+        OBOL.ingest.setLastCopied({ command: cmd, actionId: 'shell-station', target: sp.target || '', source: 'tools:shell-station' });
+      }
+      U.copy(cmd, t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+    });
+    U.on(body, 'click', '.shk-ingest-btn', function () {
+      var ta = body.querySelector('.shk-ingest-text');
+      var rc = body.querySelector('.shk-ingest-receipt');
+      var txt = ta ? ta.value : '';
+      if (!txt || !txt.trim()) { U.toast('Paste terminal output first.', 'err'); return; }
+      var sp = shellParams(body);
+      var runIngest = function () {
+        var res = OBOL.ingest.run({
+          text: txt,
+          command: (OBOL.ingest.getLastCopied && OBOL.ingest.getLastCopied().command) || '',
+          actionId: 'shell-station',
+          scope: sp.target ? ('host:' + sp.target) : '',
+          source: 'tools:shell-station'
+        });
+        var n = (res && res.newFacts) ? res.newFacts.length : 0;
+        var summary = n > 0
+          ? ('Minted ' + n + ' new fact' + (n === 1 ? '' : 's') + (sp.target ? (' on ' + sp.target) : '') + ': ' + res.newFacts.slice(0, 4).map(function (f) { return f.kind; }).join(', '))
+          : 'Output recorded in Evidence (0 net-new facts).';
+        if (rc) rc.textContent = summary;
+        if (ta) ta.value = '';
+        U.toast(summary);
+      };
+      if (OBOL.ingest && typeof OBOL.ingest.ensureParsers === 'function') OBOL.ingest.ensureParsers().then(runIngest);
+      else if (OBOL.ingest && typeof OBOL.ingest.run === 'function') runIngest();
+    });
     U.on(body, 'click', '.shk-ws-dl', function (e, t) {
       var okd = downloadText(t.getAttribute('data-fn') || 'shell.txt', t.getAttribute('data-code') || '');
       U.toast(okd ? 'Web shell downloaded' : 'Download blocked by the browser', okd ? '' : 'err');
@@ -632,9 +821,695 @@
     U.on(body, 'click', '.shk-dl', function () {
       var sp = shellParams(body);
       var cur = ((OBOL.store.active() || {}).ui || {}).shellCatcher || 'nc';
-      var kit = SK.listenerKit({ lhost: sp.lhost || 'LHOST', lport: sp.lport || '4444', catcher: cur });
-      var okd = downloadText('obol-listener-' + (sp.lport || '4444') + '.sh', kit);
+      var defPort = (OBOL.ports && OBOL.ports.DEFAULT_LPORT) || '443';
+      var lp = sp.lport || defPort;
+      var kit = SK.listenerKit({ lhost: sp.lhost || 'LHOST', lport: lp, catcher: cur, os: sp.os });
+      var okd = downloadText('obol-listener-' + lp + '.sh', kit);
       U.toast(okd ? 'Listener kit downloaded' : 'Download blocked by the browser', okd ? '' : 'err');
+    });
+  }
+
+  // ================================ NetExec 4-Zone Flagship Station ================================
+  var NXC_MOD_FIELD_MAP = {
+    doSpider: 'spider_plus',
+    doZerologon: 'zerologon',
+    doNopac: 'nopac',
+    doPrintnightmare: 'printnightmare',
+    doTimeroast: 'timeroast',
+    doLsassy: 'lsassy',
+    doKeepass: 'keepass_discover',
+    doMaq: 'maq',
+    doAdcs: 'adcs',
+    doCertipyFind: 'certipy-find',
+    doShadowCreds: 'shadow-creds',
+    doGroupMem: 'groupmembership',
+    doUserInfo: 'get-info-users',
+    doUserDesc: 'get-desc-users',
+    doIoxid: 'ioxidresolver',
+    doEnumInterfaces: 'enum_interfaces',
+    doMssqlPriv: 'mssql_priv',
+    doEnumLinks: 'enum_links'
+  };
+
+  function syncPeerNxcCards(rootEl, sourceBody) {
+    if (!rootEl || !rootEl.querySelectorAll || rootEl._nxcSyncing) return;
+    rootEl._nxcSyncing = true;
+    try {
+      var ctxNow = toolContext();
+      var nxcBuilder = builderById('tb-nxc');
+      var cards = rootEl.querySelectorAll('.tool-card.open');
+      for (var i = 0; i < cards.length; i++) {
+        var c = cards[i];
+        var bEl = c.querySelector('.tool-body');
+        if (!bEl || bEl === sourceBody) continue;
+        if (c.classList.contains('nxc-station')) {
+          mountNxcStation(bEl, rootEl);
+        } else if (nxcBuilder && c.getAttribute('data-tool-id') === 'tb-nxc') {
+          mountPanel(bEl, nxcBuilder, ctxNow, 'tb-nxc');
+        }
+      }
+    } finally {
+      rootEl._nxcSyncing = false;
+    }
+  }
+
+  function potatoStationCard(open) {
+    var cat = (TK && TK.potatoStationCatalog) ? TK.potatoStationCatalog() : null;
+    var title = (cat && cat.title) || 'Windows Service-Token Impersonation Station';
+    var job = (cat && cat.job) || 'Architecture-matched Windows service-token binary selector with Arsenal HTTP staging.';
+    return '<article class="tool-card station-card potato-station lane-privesc' + (open ? ' open' : '') + '" data-station-id="potato-station">'
+      + '<div class="tool-card-head" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
+      + '<div class="tool-card-title"><span class="station-badge nxc-featured-badge">Featured Station</span><span class="tool-card-name">' + esc(title) + '</span><span class="tool-card-chev" aria-hidden="true">▾</span></div>'
+      + '<p class="tool-card-sum">' + esc(job) + '</p></div><div class="tool-body"></div></article>';
+  }
+  function mountPotatoStation(body) {
+    if (!TK || !TK.potatoStationCatalog || !TK.compilePotatoStation) { body.innerHTML = '<p class="tb-hint">Station loading.</p>'; return; }
+    var cat = TK.potatoStationCatalog();
+    var st = { engine: 'godpotato-net4', mode: 'revshell', customCmd: 'cmd /c whoami /all' };
+    function draw() {
+      var ctxNow = toolContext();
+      var out = TK.compilePotatoStation(st, ctxNow);
+      var eBtns = cat.engines.map(function (e) { return '<button type="button" class="tb-engine' + (e.id === st.engine ? ' on' : '') + '" data-pot-eng="' + esc(e.id) + '">' + esc(e.label) + '</button>'; }).join('');
+      var mBtns = cat.modes.map(function (m) { return '<button type="button" class="bind-chip' + (m.id === st.mode ? ' on' : '') + '" data-pot-mode="' + esc(m.id) + '">' + esc(m.label) + '</button>'; }).join('');
+      body.innerHTML = '<div class="shk"><div class="station-engines"><span class="tb-engines-lab">Binary</span>' + eBtns + '</div>'
+        + '<div class="bind-row"><span class="bind-lab">Mode</span><div class="bind-chips">' + mBtns + '</div></div>'
+        + '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-os linux">1. Kali HTTP</span><button type="button" class="bind-chip pot-copy" data-copy="' + attr(out.kaliServeCmd) + '">copy</button></div><code class="shk-pay-cmd">' + esc(out.kaliServeCmd) + '</code></div>'
+        + '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-os windows">2. Stage Binary</span><button type="button" class="bind-chip pot-copy" data-copy="' + attr(out.stageCmd) + '">copy</button></div><code class="shk-pay-cmd">' + esc(out.stageCmd) + '</code></div>'
+        + '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-os linux">3. Listener</span><button type="button" class="bind-chip pot-copy" data-copy="' + attr(out.listenerCmd) + '">copy</button></div><code class="shk-pay-cmd">' + esc(out.listenerCmd) + '</code></div>'
+        + '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-os windows">4. Run on Host</span><button type="button" class="bind-chip pot-copy" data-copy="' + attr(out.cmd) + '">copy</button></div><code class="shk-pay-cmd pot-main-cmd">' + esc(out.cmd) + '</code></div></div>';
+    }
+    draw();
+    U.on(body, 'click', '[data-pot-eng]', function (e, t) { st.engine = t.getAttribute('data-pot-eng'); draw(); });
+    U.on(body, 'click', '[data-pot-mode]', function (e, t) { st.mode = t.getAttribute('data-pot-mode'); draw(); });
+    U.on(body, 'click', '.pot-copy', function (e, t) { U.copy(t.getAttribute('data-copy') || '', t); });
+  }
+
+  function nxcStationCard(open) {
+    var cat = (TK && TK.nxcStationCatalog) ? TK.nxcStationCatalog() : null;
+    var title = (cat && cat.title) || 'NetExec Multi-Protocol Command & Module Station';
+    var job = (cat && cat.job) || 'All 10 NetExec protocols, 10 auth modes, multi-target scope sweeps, built-in switches, and 126 active -M modules.';
+    return '<article class="tool-card station-card nxc-station lane-creds' + (open ? ' open' : '') + '" data-station-id="nxc-station">'
+      + '<div class="tool-card-head" role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '">'
+      + '<div class="tool-card-title"><span class="station-badge nxc-featured-badge">Featured Station</span><span class="tool-card-name">' + esc(title) + '</span><span class="tool-card-chev" aria-hidden="true">▾</span></div>'
+      + '<p class="tool-card-sum">' + esc(job) + '</p></div>'
+      + '<div class="tool-body"></div></article>';
+  }
+
+  function mountNxcStation(body, rootMount) {
+    if (!TK || !TK.nxcStationCatalog || !TK.compileNxcStation) {
+      body.innerHTML = '<p class="tb-hint">NetExec station catalog still loading.</p>';
+      return;
+    }
+    if (body.parentNode && body._obolMounted) {
+      var fresh = body.cloneNode(false);
+      body.parentNode.replaceChild(fresh, body);
+      body = fresh;
+    }
+    body._obolMounted = true;
+
+    var cat = TK.nxcStationCatalog();
+    var nxcBuilder = builderById('tb-nxc');
+    var context = toolContext();
+    var rawSaved = savedValues('tb-nxc');
+    var cleaned = nxcBuilder ? cleanSaved(nxcBuilder, rawSaved) : Object.assign({}, rawSaved);
+    var state = Object.assign(nxcBuilder ? TB.defaultsFor(nxcBuilder, context) : { protocol: 'smb', scopeMode: 'active', authMode: 'password' }, cleaned);
+    ['selectedModules', 'moduleOptionsMap', 'scopeMode', 'scopeCustom', 'activeGroup', 'deckFilter', 'doLoggedOnUsers', 'dpapiMkfile', 'doPutFile', 'doGetFile', 'lapsAdmin'].forEach(function (k) {
+      if (rawSaved[k] !== undefined) state[k] = rawSaved[k];
+    });
+    if (nxcBuilder) fillSecrets(nxcBuilder, state, context);
+
+    var seededMods = [];
+    if (Array.isArray(state.selectedModules)) seededMods = seededMods.concat(state.selectedModules);
+    if (state.moduleName) {
+      String(state.moduleName).split(',').forEach(function (m) { if (m.trim()) seededMods.push(m.trim()); });
+    }
+    Object.keys(NXC_MOD_FIELD_MAP).forEach(function (fk) {
+      if (truthy(state[fk])) seededMods.push(NXC_MOD_FIELD_MAP[fk]);
+    });
+    var seenM = {};
+    state.selectedModules = [];
+    seededMods.forEach(function (m) {
+      var low = String(m || '').trim().toLowerCase();
+      if (!low || low === 'sudo_check' || seenM[low]) return;
+      seenM[low] = 1;
+      var meta = (cat.modules || []).filter(function (x) { return x.name.toLowerCase() === low; })[0];
+      state.selectedModules.push(meta ? meta.name : m);
+    });
+    state.moduleOptionsMap = (state.moduleOptionsMap && typeof state.moduleOptionsMap === 'object') ? Object.assign({}, state.moduleOptionsMap) : {};
+    if (state.moduleOptions) {
+      String(state.moduleOptions).split(/\r?\n/).forEach(function (ln) {
+        var eq = ln.indexOf('=');
+        if (eq > 0) {
+          var k = ln.slice(0, eq).trim(), v = ln.slice(eq + 1).trim();
+          if (k && state.moduleOptionsMap[k] === undefined) state.moduleOptionsMap[k] = v;
+        }
+      });
+    }
+    if (!state.protocol) state.protocol = 'smb';
+    if (!state.scopeMode) state.scopeMode = 'active';
+    if (!state.activeGroup) state.activeGroup = 'all';
+    if (!state.deckFilter) state.deckFilter = '';
+
+    var edited = false;
+    var secretKeys = { password: 1, hash: 1, aesKey: 1, pfxPass: 1 };
+    var recipeOwned = {};
+    var recipes = TK.recipesFor('tb-nxc') || [];
+    recipes.forEach(function (r) { Object.keys(r.values || {}).forEach(function (k) { recipeOwned[k] = 1; }); });
+
+    function syncModuleMirrors() {
+      var lowSet = {};
+      (state.selectedModules || []).forEach(function (m) { lowSet[String(m).toLowerCase()] = 1; });
+      Object.keys(NXC_MOD_FIELD_MAP).forEach(function (fk) {
+        state[fk] = Boolean(lowSet[NXC_MOD_FIELD_MAP[fk].toLowerCase()]);
+      });
+      state.moduleName = (state.selectedModules || []).join(',');
+      var lines = [];
+      Object.keys(state.moduleOptionsMap || {}).forEach(function (k) {
+        var v = state.moduleOptionsMap[k];
+        if (v !== undefined && String(v).trim() !== '') {
+          var bareKey = k.indexOf(':') >= 0 ? k.split(':').slice(1).join(':') : k;
+          lines.push(bareKey + '=' + String(v).trim());
+        }
+      });
+      state.moduleOptions = lines.join('\n');
+    }
+
+    function saveState() {
+      syncModuleMirrors();
+      var pv = {};
+      var ctxFields = { target: 1, domain: 1, username: 1, kdcHost: 1, ccache: 1 };
+      Object.keys(state).forEach(function (k) {
+        if (secretKeys[k] || state[k] === undefined) return;
+        if (ctxFields[k]) {
+          var defCtx = nxcBuilder ? TB.autofill(nxcBuilder, context, {}) : {};
+          if (String(state[k] || '') === String(defCtx[k] || '')) return;
+        }
+        pv[k] = state[k];
+      });
+      persistValues('tb-nxc', pv);
+      syncPeerNxcCards(rootMount || (body.closest && body.closest('.tools-route')), body);
+    }
+
+    function currentCompile() {
+      context = toolContext();
+      var eng = OBOL.store && OBOL.store.active ? OBOL.store.active() : null;
+      var fSet = null;
+      try { fSet = OBOL.store && OBOL.store.factSet ? OBOL.store.factSet() : null; } catch (e) {}
+      syncModuleMirrors();
+      return TK.compileNxcStation(state, context, eng, fSet);
+    }
+
+    function bannerHtml(compiled) {
+      var out = '';
+      if (compiled.isPreviewFallback) {
+        out += '<div class="tb-info nxc-banner"><span class="tb-badge tb-badge-unbound">Unbound Example Preview</span> Showing RFC 5737 / placeholder preview values where engagement target or secret fields are not yet bound.</div>';
+      }
+      if (state.protocol === 'mssql') {
+        var sqlLocal = truthy(state.localAuth);
+        out += '<div class="tb-info nxc-banner nxc-mssql-banner"><strong>' + (sqlLocal ? 'MSSQL SQL-Auth Active (--local-auth)' : 'MSSQL Windows-Auth Active (Default)') + ':</strong> '
+          + (sqlLocal ? 'Authenticating against SQL Server logins (such as sa).' : 'Authenticating via Windows / AD account.')
+          + ' <button type="button" class="bind-chip nxc-flip-local">' + (sqlLocal ? 'Switch to Windows Auth' : 'Switch to SQL Auth (--local-auth)') + '</button></div>';
+      }
+      (compiled.warnings || []).forEach(function (w) {
+        if (state.protocol === 'mssql' && w.indexOf('MSSQL ') === 0) return;
+        out += '<div class="tb-warn nxc-banner">' + esc(w) + '</div>';
+      });
+      return out;
+    }
+
+    function refreshLive(shouldSave) {
+      var compiled = currentCompile();
+      var bWrap = body.querySelector('.nxc-banners');
+      if (bWrap) bWrap.innerHTML = bannerHtml(compiled);
+      var scopeCnt = body.querySelector('.nxc-scope-preview');
+      if (scopeCnt && compiled.scope) {
+        scopeCnt.textContent = compiled.scope.count + ' host' + (compiled.scope.count === 1 ? '' : 's') + ': ' + compiled.scope.targetArg;
+      }
+      var codeEl = body.querySelector('.nxc-code');
+      var editEl = body.querySelector('.nxc-edit');
+      var unbEl = body.querySelector('.nxc-unbound-pill');
+      var glossWrap = body.querySelector('.nxc-gloss-wrap');
+      if (unbEl) unbEl.hidden = !compiled.isPreviewFallback;
+      if (!edited) {
+        if (codeEl) {
+          codeEl.innerHTML = highlight(compiled.cmd);
+          codeEl.setAttribute('data-cmd', compiled.cmd);
+          codeEl.setAttribute('data-valid', 'true');
+        }
+        if (editEl) editEl.value = compiled.cmd;
+        if (glossWrap) glossWrap.innerHTML = glossHtml(compiled.cmd, nxcBuilder);
+      }
+      if (shouldSave) saveState();
+      return compiled;
+    }
+
+    function renderFull(shouldSave) {
+      var compiled = currentCompile();
+      var proto = compiled.activeProto || state.protocol || 'smb';
+      var dots = compiled.portDots || { openProtos: {}, customPortByProto: {} };
+      var activeProtoMeta = (cat.protocols || []).filter(function (p) { return p.id === proto; })[0] || cat.protocols[0];
+
+      // Zone 1: 10 Protocol Pills + Transport Controls + 5-Mode Scope Picker
+      var protoPills = (cat.protocols || []).map(function (p) {
+        var isOn = p.id === proto;
+        var hasOpen = Boolean(dots.openProtos && dots.openProtos[p.id]);
+        var portShown = (dots.customPortByProto && dots.customPortByProto[p.id]) || p.defaultPort;
+        return '<button type="button" class="nxc-proto-pill' + (isOn ? ' on' : '') + (hasOpen ? ' has-port' : '') + '" data-nxc-proto="' + esc(p.id) + '" aria-pressed="' + (isOn ? 'true' : 'false') + '" title="' + attr(p.summary) + '">'
+          + (hasOpen ? '<span class="nxc-port-dot" title="Open port confirmed on active target"></span>' : '')
+          + '<span class="nxc-proto-name">' + esc(p.label) + '</span>'
+          + '<span class="nxc-proto-port">:' + esc(portShown) + '</span></button>';
+      }).join('');
+
+      var scopePills = (cat.scopes || []).map(function (sc) {
+        var on = (state.scopeMode || 'active') === sc.id;
+        return '<button type="button" class="nxc-scope-pill' + (on ? ' on' : '') + '" data-nxc-scope="' + esc(sc.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + attr(sc.hint) + '">' + esc(sc.label) + '</button>';
+      }).join('');
+
+      var z1 = '<section class="nxc-zone nxc-z1">'
+        + '<div class="nxc-zone-head"><span class="nxc-zone-num">1</span><span class="nxc-zone-title">Protocol &amp; Target Scope</span><span class="nxc-proto-sum">' + esc(activeProtoMeta ? activeProtoMeta.summary : '') + '</span></div>'
+        + '<div class="nxc-proto-bar" role="group" aria-label="NetExec protocols">' + protoPills + '</div>'
+        + '<div class="nxc-scope-row">'
+        + '<div class="nxc-scope-pills" role="group" aria-label="Target scope">' + scopePills + '</div>'
+        + '<span class="nxc-scope-preview tb-hint">' + esc(compiled.scope.count + ' host' + (compiled.scope.count === 1 ? '' : 's') + ': ' + compiled.scope.targetArg) + '</span>'
+        + '</div>'
+        + '<div class="nxc-transport-row">'
+        + ((state.scopeMode === 'custom')
+          ? '<label class="nxc-inl">Custom Target / CIDR / File <input type="text" class="tb-input nxc-state-in" data-nxc-field="scopeCustom" value="' + attr(state.scopeCustom || state.target || '') + '" placeholder="192.0.2.0/24 or targets.txt" spellcheck="false"></label>'
+          : '<label class="nxc-inl">Target Override <input type="text" class="tb-input nxc-state-in" data-nxc-field="target" value="' + attr(state.target || '') + '" placeholder="Auto from engagement / scope" spellcheck="false"></label>')
+        + '<label class="nxc-inl">Port (--port) <input type="text" class="tb-input nxc-state-in nxc-in-sm" data-nxc-field="port" value="' + attr(state.port || '') + '" placeholder="' + attr(activeProtoMeta ? activeProtoMeta.defaultPort : '445') + '" spellcheck="false"></label>'
+        + '<label class="nxc-inl">DNS (--dns-server) <input type="text" class="tb-input nxc-state-in nxc-in-sm" data-nxc-field="dnsServer" value="' + attr(state.dnsServer || '') + '" placeholder="DC IP" spellcheck="false"></label>'
+        + '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="dnsTcp"' + (truthy(state.dnsTcp) ? ' checked' : '') + '> <span>--dns-tcp</span></label>'
+        + '</div></section>';
+
+      // Zone 2: 10 Auth Modes + Dynamic Credential Fields + Posture Modifiers
+      var curAuth = state.authMode || 'password';
+      var authPills = (cat.authModes || []).map(function (am) {
+        var on = am.id === curAuth;
+        var sup = !Array.isArray(am.protocols) || am.protocols.indexOf(proto) >= 0;
+        return '<button type="button" class="nxc-auth-pill' + (on ? ' on' : '') + (sup ? '' : ' is-muted') + '" data-nxc-auth="' + esc(am.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + attr(am.hint) + '">'
+          + '<span class="nxc-auth-lab">' + esc(am.label) + '</span>'
+          + '<code class="nxc-auth-flag">' + esc(am.badge) + '</code></button>';
+      }).join('');
+
+      var authInputs = '';
+      var domCapable = (proto === 'smb' || proto === 'ldap' || proto === 'winrm' || proto === 'mssql' || proto === 'rdp' || proto === 'wmi');
+      if (domCapable && !truthy(state.localAuth) && curAuth !== 'anonymous') {
+        authInputs += '<label class="nxc-inl">Domain (-d) <input type="text" class="tb-input nxc-state-in" data-nxc-field="domain" value="' + attr(state.domain || '') + '" placeholder="corp.local" spellcheck="false"></label>';
+      }
+      if (curAuth === 'password' || curAuth === 'ntlm' || curAuth === 'kerberos-aes' || curAuth === 'pkinit-cert' || curAuth === 'laps-auto' || curAuth === 'ssh-key' || curAuth === 'cred-stuffing') {
+        var uLab = curAuth === 'cred-stuffing' ? 'Users File (-u)' : 'Username (-u)';
+        authInputs += '<label class="nxc-inl">' + uLab + ' <input type="text" class="tb-input nxc-state-in" data-nxc-field="username" value="' + attr(state.username || '') + '" placeholder="' + (curAuth === 'cred-stuffing' ? 'users.txt' : 'username') + '" spellcheck="false"></label>';
+      }
+      if (curAuth === 'password' || curAuth === 'ssh-key') {
+        authInputs += '<label class="nxc-inl">' + (curAuth === 'ssh-key' ? 'Passphrase (-p, opt)' : 'Password (-p)') + ' <input type="password" class="tb-input nxc-state-in" data-nxc-field="password" value="' + attr(state.password || '') + '" placeholder="password" autocomplete="off"></label>';
+      }
+      if (curAuth === 'ntlm') {
+        authInputs += '<label class="nxc-inl">NTLM Hash (-H) <input type="password" class="tb-input nxc-state-in" data-nxc-field="hash" value="' + attr(state.hash || '') + '" placeholder="aad3b435...:31d6cfe0... or NT" autocomplete="off"></label>';
+      }
+      if (curAuth === 'kerberos-cache') {
+        authInputs += '<label class="nxc-inl">KRB5CCNAME <input type="text" class="tb-input nxc-state-in" data-nxc-field="ccache" value="' + attr(state.ccache || '') + '" placeholder="user.ccache (optional env)" spellcheck="false"></label>';
+      }
+      if (curAuth === 'kerberos-aes') {
+        authInputs += '<label class="nxc-inl">AES Key (--aesKey) <input type="password" class="tb-input nxc-state-in" data-nxc-field="aesKey" value="' + attr(state.aesKey || '') + '" placeholder="64-hex AES-256 key" autocomplete="off"></label>';
+      }
+      if (curAuth === 'kerberos-cache' || curAuth === 'kerberos-aes' || curAuth === 'pkinit-cert') {
+        authInputs += '<label class="nxc-inl">KDC Host (--kdcHost) <input type="text" class="tb-input nxc-state-in" data-nxc-field="kdcHost" value="' + attr(state.kdcHost || '') + '" placeholder="dc01.corp.local or DC IP" spellcheck="false"></label>';
+      }
+      if (curAuth === 'pkinit-cert') {
+        authInputs += '<label class="nxc-inl">PFX Cert (--pfx-cert) <input type="text" class="tb-input nxc-state-in" data-nxc-field="pfxCert" value="' + attr(state.pfxCert || '') + '" placeholder="admin.pfx" spellcheck="false"></label>'
+          + '<label class="nxc-inl">PFX Pass (--pfx-pass) <input type="password" class="tb-input nxc-state-in" data-nxc-field="pfxPass" value="' + attr(state.pfxPass || '') + '" placeholder="optional" autocomplete="off"></label>';
+      }
+      if (curAuth === 'ssh-key') {
+        authInputs += '<label class="nxc-inl">SSH Key (--key-file) <input type="text" class="tb-input nxc-state-in" data-nxc-field="keyFile" value="' + attr(state.keyFile || '') + '" placeholder="id_rsa" spellcheck="false"></label>';
+      }
+      if (curAuth === 'cred-stuffing') {
+        authInputs += '<label class="nxc-inl">Passwords File (-p) <input type="text" class="tb-input nxc-state-in" data-nxc-field="passwordsFile" value="' + attr(state.passwordsFile || '') + '" placeholder="passwords.txt" spellcheck="false"></label>';
+      }
+      if (curAuth === 'laps-auto') {
+        authInputs += '<label class="nxc-inl">LAPS Admin Account <input type="text" class="tb-input nxc-state-in" data-nxc-field="lapsAdmin" value="' + attr(state.lapsAdmin || '') + '" placeholder="Optional local admin name" spellcheck="false"></label>';
+      }
+
+      var authMods = '';
+      if (domCapable) {
+        authMods += '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="localAuth"' + (truthy(state.localAuth) ? ' checked' : '') + '> <span>--local-auth</span></label>';
+      }
+      if (curAuth === 'pkinit-cert' || curAuth === 'kerberos-cache') {
+        authMods += '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="doUnpac"' + (truthy(state.doUnpac) ? ' checked' : '') + '> <span>--unpac (recover NT hash)</span></label>';
+      }
+      if (curAuth === 'pkinit-cert' && proto === 'ldap') {
+        authMods += '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="doSchannel"' + (truthy(state.doSchannel) ? ' checked' : '') + '> <span>--schannel (LDAPS cert bind)</span></label>';
+      }
+      authMods += '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="continueOnSuccess"' + (truthy(state.continueOnSuccess) ? ' checked' : '') + '> <span>--continue-on-success</span></label>';
+
+      var z2 = '<section class="nxc-zone nxc-z2">'
+        + '<div class="nxc-zone-head"><span class="nxc-zone-num">2</span><span class="nxc-zone-title">Context-Smart Authentication (10 Modes)</span></div>'
+        + '<div class="nxc-banners">' + bannerHtml(compiled) + '</div>'
+        + '<div class="nxc-auth-bar" role="group" aria-label="Authentication modes">' + authPills + '</div>'
+        + '<div class="nxc-auth-inputs">' + authInputs + '<div class="nxc-auth-mods">' + authMods + '</div></div>'
+        + '</section>';
+
+      // Zone 3: 14 One-Click Exam Recipes + 7 Task Groups + Switches + 126 Active Modules + Dynamic -o Options
+      var recipeTiles = recipes.map(function (r) {
+        var hue = PHASE_HUE[r.phase] || 'enum';
+        return '<button type="button" class="tb-recipe nxc-recipe-btn" data-nxc-recipe="' + esc(r.id) + '" data-phase="' + esc(hue) + '" title="' + attr(r.hint || '') + '">'
+          + (r.phase ? '<span class="tb-recipe-tag ph-' + esc(hue) + '">' + esc(r.phase) + '</span>' : '')
+          + '<span class="tb-recipe-name">' + esc(r.label) + '</span>'
+          + (r.hint ? '<span class="tb-recipe-hint">' + esc(r.hint) + '</span>' : '')
+          + '</button>';
+      }).join('');
+
+      var protoSwitches = (cat.switches || []).filter(function (sw) { return (sw.protocols || []).indexOf(proto) >= 0; });
+      var protoModules = (cat.modules || []).filter(function (m) { return (m.protocols || []).indexOf(proto) >= 0; });
+      var q = String(state.deckFilter || '').trim().toLowerCase();
+      var grp = state.activeGroup || 'all';
+
+      var groupCounts = { all: protoSwitches.length + protoModules.length };
+      (cat.taskGroups || []).forEach(function (g) {
+        groupCounts[g.id] = protoSwitches.filter(function (s) { return s.group === g.id; }).length
+          + protoModules.filter(function (m) { return m.group === g.id; }).length;
+      });
+
+      var groupTabs = '<button type="button" class="nxc-grp-tab' + (grp === 'all' ? ' on' : '') + '" data-nxc-group="all">All <b>' + groupCounts.all + '</b></button>'
+        + (cat.taskGroups || []).map(function (g) {
+          var cnt = groupCounts[g.id] || 0;
+          return '<button type="button" class="nxc-grp-tab' + (grp === g.id ? ' on' : '') + '" data-nxc-group="' + esc(g.id) + '" title="' + attr(g.hint) + '">'
+            + esc(g.shortLabel || g.label) + ' <b>' + cnt + '</b></button>';
+        }).join('');
+
+      var visSwitches = protoSwitches.filter(function (sw) {
+        if (grp !== 'all' && sw.group !== grp) return false;
+        if (!q) return true;
+        return (sw.label + ' ' + sw.flag + ' ' + sw.plainEnglish + ' ' + (sw.mintedFacts || []).join(' ')).toLowerCase().indexOf(q) >= 0;
+      });
+
+      var selModSet = {};
+      (state.selectedModules || []).forEach(function (m) { selModSet[m.toLowerCase()] = 1; });
+
+      var visModules = protoModules.filter(function (m) {
+        if (grp !== 'all' && m.group !== grp) return false;
+        if (!q) return true;
+        return (m.name + ' ' + m.plainEnglish + ' ' + (m.mintedFacts || []).join(' ')).toLowerCase().indexOf(q) >= 0;
+      });
+
+      var swCardsHtml = visSwitches.map(function (sw) {
+        var on = truthy(state[sw.field]);
+        var factsHtml = (sw.mintedFacts || []).slice(0, 3).map(function (fk) { return '<span class="nxc-fact-pill">mints ' + esc(fk) + '</span>'; }).join('');
+        var extraIn = '';
+        if (on && sw.argField) {
+          extraIn = '<div class="nxc-card-arg"><input type="text" class="tb-input nxc-state-in" data-nxc-field="' + esc(sw.argField) + '" value="' + attr(state[sw.argField] || '') + '" placeholder="' + attr(sw.argPlaceholder || '') + '" spellcheck="false"></div>';
+        } else if (on && Array.isArray(sw.pairFields)) {
+          extraIn = '<div class="nxc-card-arg nxc-card-pair">'
+            + '<input type="text" class="tb-input nxc-state-in" data-nxc-field="' + esc(sw.pairFields[0]) + '" value="' + attr(state[sw.pairFields[0]] || '') + '" placeholder="' + attr((sw.pairPlaceholders && sw.pairPlaceholders[0]) || 'source') + '" spellcheck="false">'
+            + '<input type="text" class="tb-input nxc-state-in" data-nxc-field="' + esc(sw.pairFields[1]) + '" value="' + attr(state[sw.pairFields[1]] || '') + '" placeholder="' + attr((sw.pairPlaceholders && sw.pairPlaceholders[1]) || 'destination') + '" spellcheck="false">'
+            + '</div>';
+        }
+        return '<div class="nxc-act-card is-switch' + (on ? ' on' : '') + '" data-nxc-sw="' + esc(sw.field) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">'
+          + '<div class="nxc-act-top"><span class="nxc-act-name">' + esc(sw.label) + '</span><code class="nxc-act-flag">' + esc(sw.flag) + '</code></div>'
+          + '<p class="nxc-act-desc">' + esc(sw.plainEnglish) + '</p>'
+          + '<div class="nxc-act-meta"><span class="nxc-priv-badge">' + esc(sw.privsBadge || 'User') + '</span>' + factsHtml + '</div>'
+          + extraIn
+          + '</div>';
+      }).join('');
+
+      var execExtraHtml = '';
+      if ((truthy(state.doExecCmd) || truthy(state.doExecPs)) && (proto === 'smb' || proto === 'wmi')) {
+        execExtraHtml = '<div class="nxc-exec-bar">'
+          + '<label class="nxc-inl">Exec Method (--exec-method) <select class="tb-input nxc-state-in" data-nxc-field="execMethod">'
+          + '<option value=""' + (!state.execMethod ? ' selected' : '') + '>Auto (default)</option>'
+          + '<option value="wmiexec"' + (state.execMethod === 'wmiexec' ? ' selected' : '') + '>wmiexec</option>'
+          + '<option value="smbexec"' + (state.execMethod === 'smbexec' ? ' selected' : '') + '>smbexec</option>'
+          + '<option value="atexec"' + (state.execMethod === 'atexec' ? ' selected' : '') + '>atexec (Task Scheduler)</option>'
+          + '<option value="mmcexec"' + (state.execMethod === 'mmcexec' ? ' selected' : '') + '>mmcexec (DCOM)</option>'
+          + '</select></label>'
+          + '<label class="nxc-check"><input type="checkbox" class="nxc-state-chk" data-nxc-field="noOutput"' + (truthy(state.noOutput) ? ' checked' : '') + '> <span>--no-output (blind exec)</span></label>'
+          + '</div>';
+      }
+
+      var modCardsHtml = visModules.map(function (m) {
+        var on = Boolean(selModSet[m.name.toLowerCase()]);
+        var optTag = (m.options && m.options.length) ? '<span class="nxc-opt-badge">' + m.options.length + ' -o opt' + (m.options.length === 1 ? '' : 's') + '</span>' : '';
+        var factsHtml = (m.mintedFacts || []).slice(0, 3).map(function (fk) { return '<span class="nxc-fact-pill">mints ' + esc(fk) + '</span>'; }).join('');
+        return '<div class="nxc-act-card is-mod' + (on ? ' on' : '') + '" data-nxc-mod="' + esc(m.name) + '" role="button" tabindex="0" aria-pressed="' + (on ? 'true' : 'false') + '">'
+          + '<div class="nxc-act-top"><span class="nxc-act-name"><code>-M ' + esc(m.name) + '</code></span>' + optTag + '</div>'
+          + '<p class="nxc-act-desc">' + esc(m.plainEnglish) + '</p>'
+          + '<div class="nxc-act-meta"><span class="nxc-priv-badge">' + esc(m.privsBadge || 'User') + '</span>' + factsHtml + '</div>'
+          + '</div>';
+      }).join('');
+
+      var activeProtoMods = protoModules.filter(function (m) { return selModSet[m.name.toLowerCase()] && m.options && m.options.length; });
+      var modOptTray = '';
+      if (activeProtoMods.length) {
+        modOptTray = '<div class="nxc-mod-opts"><div class="nxc-sub-head">Dynamic Module Options (<code>-o KEY=VALUE</code>)</div><div class="nxc-mod-opts-grid">'
+          + activeProtoMods.map(function (m) {
+            return m.options.map(function (o) {
+              var sk = m.name + ':' + o.key;
+              var curV = state.moduleOptionsMap[sk] !== undefined ? state.moduleOptionsMap[sk] : (state.moduleOptionsMap[o.key] || '');
+              return '<div class="nxc-opt-item">'
+                + '<label><code>-M ' + esc(m.name) + '</code> <strong>' + esc(o.key) + '</strong>' + (o.required ? ' <span class="nxc-req">*</span>' : '') + '</label>'
+                + '<input type="text" class="tb-input nxc-mod-opt-in" data-mod-opt="' + attr(sk) + '" value="' + attr(curV) + '" placeholder="' + attr(o.defaultValue || o.placeholder || o.key) + '" spellcheck="false">'
+                + '<small class="tb-hint">' + esc(o.description || '') + '</small>'
+                + '</div>';
+            }).join('');
+          }).join('')
+          + '</div></div>';
+      }
+
+      var z3 = '<section class="nxc-zone nxc-z3">'
+        + '<div class="nxc-zone-head"><span class="nxc-zone-num">3</span><span class="nxc-zone-title">Exam Recipes, Built-In Switches &amp; 126 Active <code>-M</code> Modules (' + esc(proto.toUpperCase()) + ')</span></div>'
+        + '<div class="tb-recipes nxc-recipes"><div class="tb-recipes-h">One-Click Exam Workflows <span class="tb-recipes-sub">preserves bound target &amp; credentials</span></div><div class="tb-recipe-grid">' + recipeTiles + '</div></div>'
+        + '<div class="nxc-deck-bar"><div class="nxc-grp-tabs" role="tablist">' + groupTabs + '</div>'
+        + '<input type="search" class="tb-input nxc-deck-search" value="' + attr(state.deckFilter || '') + '" placeholder="Filter switches or -M modules (certipy, lsassy, pass-pol, links...)" spellcheck="false"></div>'
+        + (swCardsHtml ? ('<div class="nxc-sub-head">Built-In ' + esc(proto.toUpperCase()) + ' Switches (' + visSwitches.length + ')</div><div class="nxc-card-grid">' + swCardsHtml + '</div>') : '')
+        + execExtraHtml
+        + (modCardsHtml ? ('<div class="nxc-sub-head">Active ' + esc(proto.toUpperCase()) + ' <code>-M</code> Modules (' + visModules.length + ' shown)</div><div class="nxc-card-grid">' + modCardsHtml + '</div>') : '')
+        + (!swCardsHtml && !modCardsHtml ? '<p class="tb-hint">No switches or modules match that filter on ' + esc(proto.toUpperCase()) + '.</p>' : '')
+        + modOptTray
+        + '</section>';
+
+      // Zone 4: Live Compiled Command + 100% Gloss Breakdown + Provenance Copy + Paste-to-Ingest
+      var z4 = '<section class="nxc-zone nxc-z4">'
+        + '<div class="nxc-zone-head"><span class="nxc-zone-num">4</span><span class="nxc-zone-title">Live Compiled Command, Plain-English Flag &amp; Module Breakdown &amp; Output Ingest</span>'
+        + '<a class="bind-chip" href="#/workbench/spray">Open Spray Planner -&gt;</a></div>'
+        + '<div class="tb-preview cmd nxc-preview"><div class="cmd-head"><span class="cmd-tag">nxc</span>'
+        + '<span class="cmd-variant">' + esc(proto.toUpperCase() + ' / ' + curAuth) + '</span>'
+        + '<span class="tb-badge tb-badge-unbound nxc-unbound-pill"' + (compiled.isPreviewFallback ? '' : ' hidden') + '>Unbound Example Preview</span>'
+        + '<span class="cmd-spacer"></span>'
+        + '<button type="button" class="btn-copy nxc-clear-actions" title="Clear active switches and -M modules">clear actions</button>'
+        + '<button type="button" class="btn-copy nxc-editbtn" title="Edit command by hand">edit</button>'
+        + '<button type="button" class="btn-copy nxc-resetbtn" title="Restore generated command">reset</button>'
+        + '<button type="button" class="btn-copy nxc-copybtn" title="Copy command">copy</button></div>'
+        + '<pre class="cmd-run nxc-render" title="Click to edit"><code class="tb-code nxc-code" data-valid="true" data-cmd="' + attr(compiled.cmd) + '">' + highlight(compiled.cmd) + '</code></pre>'
+        + '<textarea class="tb-edit nxc-edit" spellcheck="false" aria-label="Editable NetExec command" rows="2">' + esc(compiled.cmd) + '</textarea></div>'
+        + '<details class="tb-ingest-drawer nxc-ingest-drawer">'
+        + '<summary class="tb-ingest-sum">Paste NetExec Output -&gt; Ingest to Target &amp; Spray Planner</summary>'
+        + '<div class="tb-ingest-body">'
+        + '<textarea class="tb-input nxc-ingest-text" rows="4" placeholder="Paste nxc output (--pass-pol, --pso, certipy-find, --unpac, --sam, --ntds, ioxidresolver, enum_links, --sudo-check...) to mint facts automatically..."></textarea>'
+        + '<div class="tb-ingest-actions">'
+        + '<button type="button" class="btn-primary nxc-ingest-btn">Ingest Output</button>'
+        + '<span class="tb-hint nxc-ingest-receipt"></span>'
+        + '</div></div></details>'
+        + '<div class="nxc-gloss-wrap">' + glossHtml(compiled.cmd, nxcBuilder) + '</div>'
+        + '</section>';
+
+      body.innerHTML = '<div class="nxc-st">' + z1 + z2 + z3 + z4 + '</div>';
+      if (shouldSave) saveState();
+    }
+
+    renderFull(false);
+
+    U.on(body, 'click', '[data-nxc-proto]', function (e, t) {
+      var nextP = t.getAttribute('data-nxc-proto') || 'smb';
+      if (state.protocol === nextP) return;
+      state.protocol = nextP;
+      state.port = '';
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '[data-nxc-scope]', function (e, t) {
+      state.scopeMode = t.getAttribute('data-nxc-scope') || 'active';
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '[data-nxc-auth]', function (e, t) {
+      state.authMode = t.getAttribute('data-nxc-auth') || 'password';
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '.nxc-flip-local', function () {
+      state.localAuth = !truthy(state.localAuth);
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '[data-nxc-group]', function (e, t) {
+      state.activeGroup = t.getAttribute('data-nxc-group') || 'all';
+      renderFull(true);
+    });
+    U.on(body, 'click', '[data-nxc-recipe]', function (e, t) {
+      var rid = t.getAttribute('data-nxc-recipe');
+      var rec = TK.recipeById('tb-nxc', rid);
+      if (!rec) return;
+      var rvals = rec.values || {};
+      Object.keys(recipeOwned).forEach(function (k) {
+        if (secretKeys[k]) return;
+        state[k] = false;
+      });
+      state.selectedModules = [];
+      ['ntdsUser', 'asrepOut', 'kerbOut', 'bhCollection', 'mssqlQuery', 'command', 'powershell', 'dpapiMkfile', 'lsPath'].forEach(function (k) {
+        if (!Object.prototype.hasOwnProperty.call(rvals, k)) state[k] = '';
+      });
+      Object.keys(rvals).forEach(function (k) {
+        state[k] = rvals[k];
+        if (NXC_MOD_FIELD_MAP[k] && truthy(rvals[k])) {
+          state.selectedModules.push(NXC_MOD_FIELD_MAP[k]);
+        }
+      });
+      state.activeGroup = 'all';
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '.nxc-act-card.is-switch', function (e, t) {
+      if (e.target && e.target.closest && e.target.closest('input, select, textarea')) return;
+      var fid = t.getAttribute('data-nxc-sw');
+      if (!fid) return;
+      state[fid] = !truthy(state[fid]);
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'click', '.nxc-act-card.is-mod', function (e, t) {
+      var mName = t.getAttribute('data-nxc-mod');
+      if (!mName) return;
+      var low = mName.toLowerCase();
+      var idx = -1;
+      for (var i = 0; i < state.selectedModules.length; i++) {
+        if (state.selectedModules[i].toLowerCase() === low) { idx = i; break; }
+      }
+      if (idx >= 0) state.selectedModules.splice(idx, 1);
+      else state.selectedModules.push(mName);
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'keydown', '.nxc-act-card', function (e, t) {
+      if (e.target && e.target.closest && e.target.closest('input, select, textarea')) return;
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        t.click();
+      }
+    });
+    U.on(body, 'click', '.nxc-clear-actions', function () {
+      (cat.switches || []).forEach(function (sw) { state[sw.field] = false; });
+      state.selectedModules = [];
+      state.moduleOptionsMap = {};
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'input', '.nxc-state-in', function (e, t) {
+      var fid = t.getAttribute('data-nxc-field');
+      if (!fid) return;
+      state[fid] = t.value;
+      edited = false;
+      refreshLive(true);
+    });
+    U.on(body, 'change', '.nxc-state-in', function (e, t) {
+      var fid = t.getAttribute('data-nxc-field');
+      if (!fid) return;
+      state[fid] = t.value;
+      edited = false;
+      refreshLive(true);
+    });
+    U.on(body, 'change', '.nxc-state-chk', function (e, t) {
+      var fid = t.getAttribute('data-nxc-field');
+      if (!fid) return;
+      state[fid] = Boolean(t.checked);
+      edited = false;
+      renderFull(true);
+    });
+    U.on(body, 'input', '.nxc-mod-opt-in', function (e, t) {
+      var sk = t.getAttribute('data-mod-opt');
+      if (!sk) return;
+      state.moduleOptionsMap[sk] = t.value;
+      edited = false;
+      refreshLive(true);
+    });
+    U.on(body, 'input', '.nxc-deck-search', function (e, t) {
+      state.deckFilter = t.value || '';
+      var pos = t.selectionStart || state.deckFilter.length;
+      renderFull(false);
+      var nextIn = body.querySelector('.nxc-deck-search');
+      if (nextIn && nextIn.focus) {
+        nextIn.focus();
+        try { nextIn.setSelectionRange(pos, pos); } catch (_e) {}
+      }
+    });
+    U.on(body, 'input', '.nxc-edit', function (e, t) {
+      edited = true;
+      var codeEl = body.querySelector('.nxc-code');
+      var glossWrap = body.querySelector('.nxc-gloss-wrap');
+      if (codeEl) {
+        codeEl.setAttribute('data-cmd', t.value);
+        codeEl.setAttribute('data-valid', 'true');
+        codeEl.innerHTML = highlight(t.value);
+      }
+      if (glossWrap) glossWrap.innerHTML = glossHtml(t.value, nxcBuilder);
+    });
+    U.on(body, 'click', '.nxc-editbtn, .nxc-render', function () {
+      var pv = body.querySelector('.nxc-preview');
+      var eb = body.querySelector('.nxc-editbtn');
+      var ed = body.querySelector('.nxc-edit');
+      if (!pv) return;
+      var nextOn = !pv.classList.contains('editing');
+      pv.classList.toggle('editing', nextOn);
+      if (eb) eb.textContent = nextOn ? 'done' : 'edit';
+      if (nextOn && ed && ed.focus) ed.focus();
+    });
+    U.on(body, 'click', '.nxc-resetbtn', function () {
+      edited = false;
+      var pv = body.querySelector('.nxc-preview');
+      var eb = body.querySelector('.nxc-editbtn');
+      if (pv) pv.classList.remove('editing');
+      if (eb) eb.textContent = 'edit';
+      refreshLive(false);
+    });
+    U.on(body, 'click', '.nxc-copybtn', function (e, t) {
+      var codeEl = body.querySelector('.nxc-code');
+      var editEl = body.querySelector('.nxc-edit');
+      var cmd = (edited && editEl) ? editEl.value : (codeEl ? codeEl.getAttribute('data-cmd') : '');
+      if (!cmd) { U.toast('Command not ready', 'err'); return; }
+      var tgt = (context && context.target && context.target.value) || state.target || '';
+      if (OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
+        OBOL.ingest.setLastCopied({ command: cmd, actionId: 'tb-nxc', target: tgt, source: 'tools:nxc-station' });
+      }
+      U.copy(cmd, t).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+    });
+    U.on(body, 'click', '.nxc-ingest-btn', function () {
+      var ta = body.querySelector('.nxc-ingest-text');
+      var rc = body.querySelector('.nxc-ingest-receipt');
+      var txt = ta ? ta.value : '';
+      if (!txt || !txt.trim()) { U.toast('Paste terminal output first.', 'err'); return; }
+      var codeEl = body.querySelector('.nxc-code');
+      var editEl = body.querySelector('.nxc-edit');
+      var activeCmd = (edited && editEl) ? editEl.value : ((codeEl && codeEl.getAttribute('data-cmd')) || '');
+      var tgt = (context && context.target && context.target.value) || state.target || '';
+      var runIngest = function () {
+        var res = OBOL.ingest.run({
+          text: txt,
+          command: activeCmd,
+          actionId: 'tb-nxc',
+          scope: tgt ? ('host:' + tgt) : '',
+          source: 'tools:nxc-station'
+        });
+        var newFacts = (res && (res.facts || res.newFacts)) ? (res.facts || res.newFacts) : [];
+        var n = (res && typeof res.added === 'number') ? res.added : newFacts.length;
+        var hasPol = newFacts.some(function (f) { return f.kind === 'ad.password_policy'; });
+        var summary = n > 0
+          ? ('Minted ' + n + ' new fact' + (n === 1 ? '' : 's') + (tgt ? (' on ' + tgt) : '') + ': ' + newFacts.slice(0, 4).map(function (f) { return f.kind; }).join(', ') + (hasPol ? ' (Spray Planner threshold updated)' : ''))
+          : 'Output recorded in Evidence (0 net-new facts).';
+        if (rc) rc.textContent = summary;
+        if (ta) ta.value = '';
+        U.toast(summary);
+        refreshLive(false);
+      };
+      if (OBOL.ingest && typeof OBOL.ingest.ensureParsers === 'function') OBOL.ingest.ensureParsers().then(runIngest);
+      else if (OBOL.ingest && typeof OBOL.ingest.run === 'function') runIngest();
     });
   }
 
@@ -644,6 +1519,11 @@
   function renderGrid(openId, factKinds) {
     var builders = equippedBuilders();
     var html = '';
+    var nxcOpen = (openId === 'nxc-station' || openId === 'netexec' || openId === 'nxc');
+    if (TK && TK.nxcStationCatalog && TK.nxcStationCatalog()) {
+      html += '<section class="tools-stations tools-nxc-hero"><div class="tools-cat-head"><h2 class="tools-cat-h">Featured Flagship Station</h2><span class="tools-cat-hint">10 protocols, 10 auth modes, multi-host scope, 126 active -M modules, 100% plain-English breakdown.</span></div>'
+        + '<div class="tools-grid tools-grid-hero">' + nxcStationCard(nxcOpen) + ((TK && TK.potatoStationCatalog && TK.potatoStationCatalog()) ? potatoStationCard(openId === 'potato-station' || openId === 'potato') : '') + '</div></section>';
+    }
     var stations = (TK && TK.stations ? TK.stations() : []).filter(function (s) { return TK.stationBuilders(s).length; });
     if (stations.length) {
       html += '<section class="tools-stations"><div class="tools-cat-head"><h2 class="tools-cat-h">Stations</h2><span class="tools-cat-hint">One job, your choice of engine.</span></div>'
@@ -653,7 +1533,13 @@
       + '<div class="tools-grid">' + shellStationCard(openId === 'shell') + (OBOL.pivotStationUI ? OBOL.pivotStationUI.card(openId === 'pivot') : '') + '</div></section>';
     var inStation = stationBuilderIds();
     var byCat = {};
-    builders.forEach(function (b) { if (inStation[b.id]) return; (byCat[b.category] = byCat[b.category] || []).push(b); });
+    builders.forEach(function (b) {
+      if (inStation[b.id]) return;
+      (byCat[b.category] = byCat[b.category] || []).push(b);
+      (b.alsoInCategories || []).forEach(function (extraCat) {
+        if (extraCat !== b.category) (byCat[extraCat] = byCat[extraCat] || []).push(b);
+      });
+    });
     Object.keys(byCat).forEach(function (c) { byCat[c].sort(function (a, b) { return a.title.localeCompare(b.title); }); });
     var present = CATS.filter(function (c) { return byCat[c.id] && byCat[c.id].length; });
     html += '<nav class="tools-nav" aria-label="Jump to a tool category">'
@@ -697,7 +1583,8 @@
   }
   function render(ctx) {
     var builders = equippedBuilders();
-    var openId = (ctx.args && ctx.args[0]) ? decodeURIComponent(ctx.args[0]).toLowerCase() : '';
+    var rawArgs = (ctx && (ctx.args || ctx.params)) || [];
+    var openId = rawArgs[0] ? decodeURIComponent(rawArgs[0]).toLowerCase() : '';
     if (!builders.length) {
       return '<section class="tools-route"><h1 class="route-h1">Tools</h1><p class="route-sub">No equipped tools resolved yet. Load a methodology pack and the matching builders appear here.</p></section>';
     }
@@ -709,7 +1596,7 @@
       + '<div class="tools-lens" role="group" aria-label="Layout"><button type="button" class="tools-lens-btn' + (lay === 'grid' ? ' on' : '') + '" data-lay="grid" aria-pressed="' + (lay === 'grid' ? 'true' : 'false') + '">Grid</button>'
       + '<button type="button" class="tools-lens-btn' + (lay === 'focus' ? ' on' : '') + '" data-lay="focus" aria-pressed="' + (lay === 'focus' ? 'true' : 'false') + '">Focus</button></div></div>';
     html += '<p class="route-sub">Point and click: the binding bar fills the target, identity, and ports; pick a recipe for a ready command, tune it, copy it. Nothing runs here.</p>';
-    html += '<div id="bind-bar"></div>';
+    html += '<div id="bind-bar">' + (OBOL.bind && OBOL.bind.render ? OBOL.bind.render() : '') + '</div>';
     html += (lay === 'focus') ? renderFocus(openId, factKinds) : renderGrid(openId, factKinds);
     html += '</section>';
     return html;
@@ -743,22 +1630,17 @@
   // bar points at). The secret is already stored in the credential ledger and shown masked in the bar,
   // so this places the same value into the tool's password/hash field (masked) rather than exposing
   // anything new. It never overwrites a value the operator typed.
-  function fillSecrets(builder, values) {
-    var id = (OBOL.bind && OBOL.bind.effectiveIdentity) ? OBOL.bind.effectiveIdentity() : null;
-    if (!id) return;
-    if (!id.secret && id.nthash) {
-      var authField = (builder.fields || []).filter(function (f) { return f.id === 'authMode' && f.type === 'select'; })[0];
-      if (authField && (authField.options || []).some(function (o) { return o.value === 'ntlm'; })) {
-        if (!values.authMode || values.authMode === 'password') {
-          values.authMode = 'ntlm';
-        }
-      }
-    }
-    (builder.fields || []).forEach(function (f) {
-      if (f.type !== 'secret' || (values[f.id] !== undefined && values[f.id] !== '')) return;
-      if (f.credentialKind === 'password' && id.secret) values[f.id] = id.secret;
-      else if ((f.credentialKind === 'ntlm' || f.credentialKind === 'netntlm') && id.nthash) values[f.id] = id.nthash;
+  // Delegate secret/authMode/realm projection to OBOL.toolbuilder.autofill so headless and DOM stay identical.
+  function fillSecrets(builder, values, context) {
+    if (!TB || !TB.autofill) return;
+    var projected = TB.autofill(builder, context || toolContext(), values || {});
+    Object.keys(projected).forEach(function (k) {
+      if (values[k] === undefined || values[k] === '') values[k] = projected[k];
     });
+    if (projected.authMode && (!values.authMode || values.authMode === 'password' || values.authMode === 'anonymous' || values.authMode === 'null')) {
+      values.authMode = projected.authMode;
+    }
+    if (projected.localAuth === true && values.localAuth === undefined) values.localAuth = true;
   }
 
   // Mount the funnel panel for one builder into panelEl (its .tool-body). persistId keys saved values.
@@ -790,11 +1672,14 @@
   // quoting back off so they read as <user>, not '<user>'. Placeholder-free tokens keep their real quoting.
   function compilePreview(builder, values, context) {
     if (!TB) return null;
+    if (typeof TB.compilePreview === 'function') {
+      var res = TB.compilePreview(builder, values || {}, context);
+      if (res && res.cmd) {
+        return res.cmd.replace(/(['"])([^'"]*<[a-z0-9_-]+>[^'"]*)\1/gi, '$2');
+      }
+    }
     var norm = TB.normalizeValues(builder, values || {}, context);
     var filled = {}; Object.keys(norm).forEach(function (k) { filled[k] = norm[k]; });
-    // The executable itself must resolve to a real binary. If it is a selector whose field is blank (or holds a
-    // value that is not one of its choices), adopt the first choice, so the shape leads with a real command name,
-    // never a <placeholder> in the executable slot.
     var exSel = builder.command && builder.command.executable;
     if (exSel && typeof exSel === 'object' && exSel.field) {
       var ev = filled[exSel.field];
@@ -802,20 +1687,16 @@
       if (!known && (exSel.choices || []).length) filled[exSel.field] = exSel.choices[0].value;
     }
     (builder.fields || []).forEach(function (f) {
-      if (f.visibleWhen && !TB.conditionMatches(f.visibleWhen, norm)) return; // only fields actually on screen
+      if (f.visibleWhen && !TB.conditionMatches(f.visibleWhen, norm)) return;
       var required = f.required === true || (f.requiredWhen ? TB.conditionMatches(f.requiredWhen, norm) : false);
       if (!required) return;
       var v = filled[f.id];
       var present = !(v === undefined || v === null || v === '');
-      if (f.type === 'checkbox') { if (!present && f.mustBeChecked) filled[f.id] = true; return; } // show the flag
-      // every other kind (text, number, path, textarea, select, and a SECRET like a password or hash) gets a
-      // readable <placeholder>; a secret placeholdered this way shows the operator a credential is needed.
-      if (!present) filled[f.id] = '<' + f.id + '>';
+      if (f.type === 'checkbox') { if (!present && f.mustBeChecked) filled[f.id] = true; return; }
+      if (!present) filled[f.id] = (TB.previewFallbackForField ? TB.previewFallbackForField(f) : ('<' + f.id + '>'));
     });
     var cmd;
     try { cmd = TB.compile(builder, filled, context); } catch (e) { return null; }
-    // unwrap the one layer of shell/Windows quoting the compiler put around any token holding a placeholder:
-    // '<user>' -> <user>, "--user=<user>" -> --user=<user>. Only placeholder-bearing tokens are touched.
     return cmd.replace(/(['"])([^'"]*<[a-z0-9_-]+>[^'"]*)\1/gi, '$2');
   }
 
@@ -842,7 +1723,7 @@
     var saved = cleanSaved(builder, savedValues(persistId), context);
     var start = startValues || Object.assign(TB.defaultsFor(builder, context), saved);
     if (!startValues) crackPrepick(builder, persistId, start);
-    fillSecrets(builder, start);
+    fillSecrets(builder, start, context);
     var secretSet = {}; (builder.fields || []).forEach(function (f) { if (f.type === 'secret') secretSet[f.id] = 1; });
     // Fields that SOME recipe pins (the union of every recipe's value keys). These are "recipe-owned": swapping
     // recipes may legitimately clear one a previous recipe set (e.g. a rule file) so a stale value does not keep
@@ -866,6 +1747,8 @@
     var glossEl = panelEl.querySelector('.tb-gloss');
     var cmdTag = panelEl.querySelector('.cmd-tag');
     var liveName = panelEl.querySelector('.tb-recipe-name-live');
+    var unboundPill = panelEl.querySelector('.tb-unbound-pill');
+    var guardBanners = panelEl.querySelector('.tb-guard-banners');
     var needsEl = panelEl.querySelector('.tb-needs');
     var needsLastKey = '__init__';
     var edited = false; // operator hand-edited the command box
@@ -939,21 +1822,85 @@
     // state: true = a real, copyable command; 'preview' = the command SHAPE with <placeholder> tokens (shown,
     // glossed, but not copyable); false = a plain message (cmd is the message text). A preview highlights and
     // glosses like a real command so the student sees the whole thing before filling a single field.
+    function renderGuardBanners(norm) {
+      if (!guardBanners) return;
+      var html = '';
+      var ctxObj = (context && context.context) || {};
+      var tgt = (context && context.target && context.target.value) || '';
+      var activeEng = OBOL.store.active() || null;
+      var entries = (activeEng && activeEng.ports && activeEng.ports.entries) || {};
+
+      if (builder.id === 'tb-msfvenom' && /meterpreter/i.test(String(norm.payload || ''))) {
+        html += '<div class="tb-warn tb-exam-warn"><span class="tb-badge tb-badge-warn">OSCP+ 1-Target Metasploit Restriction</span> '
+          + 'Meterpreter payloads require <code>exploit/multi/handler</code> and consume your single-host Metasploit allowance on the OSCP+ exam. '
+          + 'Switch Payload to <code>windows/x64/shell_reverse_tcp</code> or <code>linux/x64/shell_reverse_tcp</code> (unlimited with nc/Penelope).</div>';
+      }
+      if (ctxObj.preferInBand && (builder.id === 'tb-file-transfer-helper' || builder.id === 'tb-msfvenom' || builder.id === 'tb-nc-penelope' || builder.id === 'tb-linpeas' || builder.id === 'tb-winpeas')) {
+        html += '<div class="tb-warn"><strong>In-Band (Zero Outbound) Posture Active:</strong> Outbound TCP egress from <code>' + esc(tgt || 'target') + '</code> is blocked. Prefer In-Band Base64 / existing session transfer over outbound HTTP/reverse callbacks.</div>';
+      }
+      var checkPort = '';
+      if (builder.id === 'tb-nc-penelope' || builder.id === 'tb-msfvenom') checkPort = String(norm.lport || '');
+      else if ((builder.id === 'tb-file-transfer-helper' && norm.method === 'python-http-server') || ((builder.id === 'tb-linpeas' || builder.id === 'tb-winpeas') && norm.mode === 'serve')) checkPort = String(norm.listenPort || '');
+      else if (builder.id === 'tb-chisel' && norm.role === 'server') checkPort = String(norm.serverPort || '');
+      if (checkPort && entries[checkPort] && entries[checkPort].protected && !(builder.id === 'tb-file-transfer-helper' && entries[checkPort].servesArsenal)) {
+        var owner = entries[checkPort].label || entries[checkPort].owner || entries[checkPort].role || 'active session';
+        html += '<div class="tb-warn"><strong>Protected Port Conflict:</strong> Local port <code>:' + esc(checkPort) + '</code> is locked as <strong>Protected</strong> (' + esc(owner) + '). Rotate to <code>:' + esc(builder.id === 'tb-file-transfer-helper' ? (ctxObj.httpPort || '8000') : (ctxObj.lport || '8443')) + '</code> to avoid colliding with a live session.</div>';
+      }
+      var krbSet = { 'tb-nxc':1,'tb-impacket-kerberos':1,'tb-impacket-rbcd':1,'tb-impacket-exec':1,'tb-secretsdump':1,'tb-getnpusers':1,'tb-getuserspns':1,'tb-certipy':1,'tb-pkinittools':1,'tb-pywhisker':1,'tb-bloodyad':1,'tb-evilwinrm':1 };
+      if (krbSet[builder.id]) {
+        var dcHost = ctxObj.dcIp || tgt || '<DC_IP>';
+        var syncCmd = 'faketime "$(DC_T=$(rdate -n -p ' + dcHost + ' 2>/dev/null || net time -S ' + dcHost + ' 2>/dev/null); date -d "${DC_T:-now}" \'+%Y-%m-%d %H:%M:%S\')" ';
+        html += '<div class="tb-info tb-krb-sync"><strong>Kerberos Clock Skew Wrapper (KRB_AP_ERR_SKEW):</strong> <code>' + esc(syncCmd) + '</code> <button type="button" class="bind-chip tb-guard-copy" data-copy="' + attr(syncCmd) + '">copy faketime prefix</button></div>';
+      }
+      if (builder.id === 'tb-pkinittools' || builder.id === 'tb-impacket-kerberos') {
+        var ccCmd = 'export KRB5CCNAME=$(pwd)/' + esc(norm.ccache || norm.username || 'user') + '.ccache';
+        html += '<div class="tb-info"><strong>Export Ticket Cache:</strong> <code>' + ccCmd + '</code></div>';
+      }
+      if (builder.id === 'tb-pywhisker') {
+        html += '<div class="tb-info"><strong>Next Step After KeyCredential Write:</strong> Authenticate via <a href="#/tools/tb-pkinittools">PKINITtools (#/tools/tb-pkinittools)</a> or <a href="#/tools/nxc-station">NetExec PKINIT (#/tools/nxc-station)</a>.</div>';
+      }
+      if (builder.id === 'tb-certipy') {
+        html += '<div class="tb-info"><strong>KDC_ERR_PADATA_TYPE_NOSUPP Fallback:</strong> If PKINIT fails on the DC, authenticate over LDAPS Schannel via <a href="#/tools/nxc-station">nxc ldap --pfx-cert --schannel</a> or <a href="#/tools/tb-pkinittools">PKINITtools</a>.</div>';
+      }
+      if (builder.id === 'tb-hashcat' || builder.id === 'tb-john') {
+        html += '<div class="tb-info tb-crack-discipline"><strong>3-Tier 5-Minute Cracking Discipline:</strong> Tier 1 Straight <code>rockyou.txt</code> -&gt; Tier 2 <code>best64.rule</code> -&gt; Tier 3 Target Custom Wordlist + Rules (5m cap).</div>';
+      }
+      if (builder.id === 'tb-ffuf' && /Host:\s*[^\n]*FUZZ/i.test(String(norm.headers || '')) && !String(norm.filterSize || '').trim() && !norm.autoCalibration) {
+        html += '<div class="tb-warn tb-vhost-fs-warn"><strong>VHost Noise Warning:</strong> Set <code>-fs</code> (Filter Response Size) or enable <code>-ac</code> so default virtual-host responses do not flood output.</div>';
+      }
+      if (builder.id === 'tb-ffuf' || builder.id === 'tb-gobuster-ferox') {
+        var extChips = [{l:'IIS (.aspx,.asp,.config)',v:'.aspx,.asp,.ashx,.config'},{l:'PHP (.php,.phtml,.bak)',v:'.php,.phtml,.bak,.txt'},{l:'Java (.jsp,.war)',v:'.jsp,.jspx,.war'}];
+        html += '<div class="tb-info tb-stack-exts"><strong>Stack Extensions:</strong> ' + extChips.map(function(x){ return '<button type="button" class="bind-chip tb-ext-pick" data-ext="' + attr(x.v) + '">' + esc(x.l) + '</button>'; }).join(' ') + '</div>';
+      }
+      var dbCheats = {
+        'tb-mssqlclient': 'SELECT @@version; EXEC sp_configure \'show advanced options\',1; RECONFIGURE; SELECT name FROM master..sysdatabases;',
+        'tb-mysql': 'SHOW DATABASES; SELECT user,host FROM mysql.user; SELECT @@secure_file_priv;',
+        'tb-psql': '\\l; \\du; SELECT current_user, session_user; SELECT version();',
+        'tb-redis-mongo-sqlite': 'Redis: INFO keyspace / KEYS * | Mongo: show dbs; db.getCollectionNames() | SQLite: .tables; SELECT sql FROM sqlite_master;'
+      };
+      if (dbCheats[builder.id]) {
+        html += '<details class="tb-info tb-db-cheat"><summary><strong>Post-Connect Query Cheat-Strip</strong></summary><code>' + esc(dbCheats[builder.id]) + '</code></details>';
+      }
+      guardBanners.innerHTML = html;
+    }
+
     function showCmd(cmd, state) {
-      var valid = state === true, preview = state === 'preview', render = valid || preview;
-      if (cmdTag && render) { var ex = execOf(cmd); if (ex) cmdTag.textContent = ex; } // reflect the ACTIVE executable
-      code.innerHTML = render ? highlight(cmd) : esc(cmd);
+      var valid = state === true, isPrev = state === 'preview', renderable = valid || isPrev;
+      if (cmdTag && renderable) { var ex = execOf(cmd); if (ex) cmdTag.textContent = ex; }
+      if (unboundPill) unboundPill.hidden = !(isPrev || (context && context.unbound));
+      code.innerHTML = renderable ? highlight(cmd) : esc(cmd);
       code.setAttribute('data-valid', valid ? 'true' : 'false');
-      code.setAttribute('data-preview', preview ? 'true' : 'false');
+      code.setAttribute('data-preview', isPrev ? 'true' : 'false');
       if (valid) code.setAttribute('data-cmd', cmd); else code.removeAttribute('data-cmd');
-      if (edit && document.activeElement !== edit) edit.value = render ? cmd : '';
-      paintGloss(render ? cmd : '');
+      if (edit && document.activeElement !== edit) edit.value = renderable ? cmd : '';
+      paintGloss(renderable ? cmd : '');
     }
     function recompile(save) {
       var current = collect(form, builder);
       syncToggleChips(current);
       var norm = TB.normalizeValues(builder, current, context);
       applyVisibility(form, builder, norm);
+      renderGuardBanners(norm);
       var activeId = TK ? TK.matchingRecipe(builder, norm) : null;
       // reflect active recipe tile
       var tiles = panelEl.querySelectorAll('.tb-recipe');
@@ -977,6 +1924,12 @@
       for (var si = 0; si < sels.length; si++) { var sel = sels[si], note = sel.parentNode && sel.parentNode.querySelector('.tb-optdesc'); if (!note) continue; var opt = sel.options[sel.selectedIndex]; note.textContent = (opt && opt.getAttribute('data-desc')) || ''; }
       if (save) {
         var pv = {};
+        if (persistId === 'tb-nxc') {
+          var prevNxc = savedValues('tb-nxc');
+          ['scopeMode', 'scopeCustom', 'activeGroup', 'deckFilter', 'moduleOptionsMap', 'doLoggedOnUsers', 'dpapiMkfile', 'doPutFile', 'doGetFile', 'lapsAdmin'].forEach(function (k) {
+            if (prevNxc[k] !== undefined) pv[k] = prevNxc[k];
+          });
+        }
         (builder.fields || []).forEach(function (f) {
           if (secretSet[f.id]) return;
           var v = current[f.id];
@@ -989,7 +1942,20 @@
           }
           pv[f.id] = v;
         });
+        if (persistId === 'tb-nxc') {
+          var nextMods = [];
+          if (pv.moduleName) {
+            String(pv.moduleName).split(',').forEach(function (m) { if (m.trim()) nextMods.push(m.trim()); });
+          }
+          Object.keys(NXC_MOD_FIELD_MAP).forEach(function (fk) {
+            if (truthy(pv[fk])) nextMods.push(NXC_MOD_FIELD_MAP[fk]);
+          });
+          pv.selectedModules = nextMods;
+        }
         persistValues(persistId, pv);
+        if (persistId === 'tb-nxc') {
+          syncPeerNxcCards(panelEl.closest && panelEl.closest('.tools-route'), panelEl);
+        }
       }
     }
 
@@ -1122,9 +2088,20 @@
         if (fileEl) { fileEl.value = t.getAttribute('data-clean') || ''; recompile(true); if (U.toast) U.toast('Cleaned hash set', ''); }
       });
       U.on(panel, 'click', '.tb-hashid-copy', function (e, t) {
-        U.copy(t.getAttribute('data-clean') || '').then(function (ok) { if (U.toast) U.toast(ok ? 'Cleaned hash copied' : 'Copy failed', ok ? '' : 'err'); });
+        var cl = t.getAttribute('data-clean') || '';
+        var tgt = (context && context.target && context.target.value) || '';
+        if (OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
+          OBOL.ingest.setLastCopied({ command: cl, actionId: builder.id, target: tgt, source: 'tools:' + builder.id });
+        }
+        U.copy(cl, t).then(function (ok) { if (U.toast) U.toast(ok ? 'Cleaned hash copied' : 'Copy failed', ok ? '' : 'err'); });
       });
     })();
+
+    U.on(panelEl, 'click', '.tb-guard-copy', function (e, t) {
+      var prefixCmd = t.getAttribute('data-copy') || '';
+      if (!prefixCmd) return;
+      U.copy(prefixCmd, t).then(function (ok) { U.toast(ok ? 'Copied faketime prefix' : 'Copy failed', ok ? '' : 'err'); });
+    });
 
     // recipe tile: apply the preset to the form, then recompile
     U.on(panelEl, 'click', '.tb-recipe', function (e, t) {
@@ -1151,6 +2128,28 @@
     U.on(panelEl, 'click', '[data-preset-field]', function (e, t) { var el = form.elements && form.elements.namedItem(t.getAttribute('data-preset-field')); if (!el) return; el.value = t.getAttribute('data-preset-value'); try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (_e) {} recompile(true); });
     U.on(panelEl, 'click', '[data-snippet-field]', function (e, t) { var el = form.elements && form.elements.namedItem(t.getAttribute('data-snippet-field')); if (!el) return; var v = t.getAttribute('data-snippet-value'); el.value = (String(el.value).trim() ? String(el.value).replace(/\s+$/, '') + '\n' : '') + v; try { el.focus(); } catch (_e) {} recompile(true); });
 
+    // Arsenal Quick-Pick on tb-file-transfer-helper
+    var stagePick = panelEl.querySelector('.tb-staging-pick');
+    if (stagePick) {
+      stagePick.addEventListener('change', function () {
+        var fn = stagePick.value || '';
+        if (!fn) return;
+        var opt = stagePick.options[stagePick.selectedIndex];
+        var osAttr = (opt && opt.getAttribute('data-os')) || '';
+        var ctxObj = (context && context.context) || {};
+        var pe = (OBOL.command && OBOL.command.PREVIEW_EXAMPLES) || {};
+        var lh = ctxObj.lhost || pe.lhost || '198.51.100.5';
+        var hp = String(ctxObj.httpPort || collect(form, builder).listenPort || '80');
+        var fullUrl = 'http://' + lh + (hp === '80' ? '' : (':' + hp)) + '/' + fn;
+        var dest = (osAttr === 'windows' || /\.(?:exe|ps1|bat|dll|msi)$/i.test(fn)) ? ('C:\\Windows\\Temp\\' + fn) : ('/tmp/' + fn);
+        setFormValue(form, builder, 'stagedFile', fn);
+        setFormValue(form, builder, 'url', fullUrl);
+        setFormValue(form, builder, 'output', dest);
+        setFormValue(form, builder, 'inbandSource', '~/.obol/arsenal/www/' + fn);
+        recompile(true);
+      });
+    }
+
     // editable command box: typing re-glosses live; it becomes the copy source
     if (edit) edit.addEventListener('input', function () { edited = true; code.setAttribute('data-cmd', edit.value); code.setAttribute('data-valid', 'true'); code.innerHTML = highlight(edit.value); paintGloss(edit.value); if (liveName) liveName.textContent = 'edited'; });
     if (editBtn) editBtn.addEventListener('click', function () { setEditing(!(preview && preview.classList.contains('editing'))); });
@@ -1160,8 +2159,42 @@
     if (copyBtn) copyBtn.addEventListener('click', function () {
       var cmd = (edit && edited) ? edit.value : (code.getAttribute('data-cmd') || '');
       if (!cmd || code.getAttribute('data-valid') !== 'true') { U.toast('Command not ready', 'err'); return; }
-      U.copy(cmd).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      var tgt = (context && context.target && context.target.value) || '';
+      if (OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
+        OBOL.ingest.setLastCopied({ command: cmd, actionId: builder.id, target: tgt, source: 'tools:' + builder.id });
+      }
+      U.copy(cmd, copyBtn).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
+
+    var ingestBtn = panelEl.querySelector('.tb-ingest-btn');
+    if (ingestBtn) {
+      ingestBtn.addEventListener('click', function () {
+        var ta = panelEl.querySelector('.tb-ingest-text');
+        var rc = panelEl.querySelector('.tb-ingest-receipt');
+        var txt = ta ? ta.value : '';
+        if (!txt || !txt.trim()) { U.toast('Paste terminal output first.', 'err'); return; }
+        var activeCmd = (edit && edited) ? edit.value : (code.getAttribute('data-cmd') || edit.value || '');
+        var tgt = (context && context.target && context.target.value) || '';
+        var runIngest = function () {
+          var res = OBOL.ingest.run({
+            text: txt,
+            command: activeCmd,
+            actionId: builder.id,
+            scope: tgt ? ('host:' + tgt) : '',
+            source: 'tools:' + builder.id
+          });
+          var n = (res && res.newFacts) ? res.newFacts.length : 0;
+          var summary = n > 0
+            ? ('Minted ' + n + ' new fact' + (n === 1 ? '' : 's') + (tgt ? (' on ' + tgt) : '') + ': ' + res.newFacts.slice(0, 4).map(function (f) { return f.kind; }).join(', '))
+            : 'Output recorded in Evidence (0 net-new facts).';
+          if (rc) rc.textContent = summary;
+          if (ta) ta.value = '';
+          U.toast(summary);
+        };
+        if (OBOL.ingest && typeof OBOL.ingest.ensureParsers === 'function') OBOL.ingest.ensureParsers().then(runIngest);
+        else if (OBOL.ingest && typeof OBOL.ingest.run === 'function') runIngest();
+      });
+    }
 
     recompile(false);
   }
@@ -1170,9 +2203,10 @@
   function mounted(ctx) {
     var mount = ctx.mount;
     var context = toolContext();
-    var openId = (ctx.args && ctx.args[0]) ? decodeURIComponent(ctx.args[0]).toLowerCase() : '';
+    var rawArgs = (ctx && (ctx.args || ctx.params)) || [];
+    var openId = rawArgs[0] ? decodeURIComponent(rawArgs[0]).toLowerCase() : '';
     // Deep-link selector (#/tools/<tool>/<sel>): a recipe id, a protocol/mode value, or a hashcat/john mode.
-    var selArg = (ctx.args && ctx.args[1]) ? decodeURIComponent(ctx.args[1]) : '';
+    var selArg = rawArgs[1] ? decodeURIComponent(rawArgs[1]) : '';
     // If the deep link named a station engine builder (hashcat/ffuf/...), switch the station to it before
     // the selector lands. Clicking the engine chip reuses the panel's own swap (which re-mounts the body).
     function applyStationEngine(card) {
@@ -1195,6 +2229,14 @@
     // own handlers, so the command rebuilds exactly as if the operator chose it.
     function applyToolSelector(card, sel) {
       if (!card || !sel) return;
+      if (card.classList.contains('nxc-station')) {
+        var nxcRec = card.querySelector('[data-nxc-recipe="' + sel + '"]');
+        if (nxcRec) { nxcRec.click(); return; }
+        var nxcPr = card.querySelector('[data-nxc-proto="' + sel.toLowerCase() + '"]');
+        if (nxcPr) { nxcPr.click(); return; }
+        var nxcMod = card.querySelector('[data-nxc-mod="' + sel + '"]');
+        if (nxcMod) { nxcMod.click(); return; }
+      }
       // Composition tools (nxc) map the old recipe-id selectors to a protocol + the module toggle(s) to turn
       // on, so "Build In Tools" lands on exactly that switch, now stackable with others.
       var b = builderById(card.getAttribute('data-tool-id')) || builderById(card.getAttribute('data-active-engine'));
@@ -1225,6 +2267,8 @@
     }
     function mountCardBody(card) {
       var body = card.querySelector('.tool-body'); if (!body) return;
+      if (card.classList.contains('nxc-station')) { mountNxcStation(body, mount); return; }
+      if (card.classList.contains('potato-station')) { mountPotatoStation(body); return; }
       if (card.classList.contains('shell-station')) { mountShellStation(body); return; }
       if (card.classList.contains('pivot-station')) { if (OBOL.pivotStationUI) OBOL.pivotStationUI.mount(body); return; }
       if (card.classList.contains('station-card')) {
@@ -1336,5 +2380,5 @@
   }
 
   OBOL.routes = OBOL.routes || {};
-  OBOL.routes.tools = { render: render, mounted: mounted };
+  OBOL.routes.tools = { render: render, mounted: mounted, _test: { panelBody: panelBody, mountShellStation: mountShellStation, mountNxcStation: mountNxcStation, mountPotatoStation: mountPotatoStation, mountPanel: mountPanel } };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

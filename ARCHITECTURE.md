@@ -38,9 +38,9 @@ From this single hypergraph, OBOL computes the ranked next moves in the Cockpit 
 
 ### Scale at a Glance
 
-- **Methodology Catalog**: `19` move packs comprising **`370` moves** (`1,263` runnable command templates) with 100% 1:1 4-pillar Field Notes (`Goal`, `Syntax`, `Gotchas`, `Pivot`).
+- **Methodology Catalog**: `19` move packs comprising **`388` moves** (`1,615+` runnable command templates) with 100% 1:1 4-pillar Field Notes (`Goal`, `Syntax`, `Gotchas`, `Pivot`).
 - **Parser & Inference Fleet**: **`18` parser modules** (`2,250+` bounded regex pattern matchers and `630+` fact-minting rules emitting **`290` distinct fact kinds** across `38` capability families, plus 45-atom Wittgensteinian contextual inference and causal entailment).
-- **Reactive Error & Trap Doctors**: **`50` reactive `.fix-card` repair workflows** diagnosing Kerberos clock skew, SSH key permission traps, `searchsploit` PoC hazards (hardcoded Burp proxies, Python 2 syntax, C compile flags), TLS/NLA handshakes, and tunnel faults.
+- **Reactive Error & Trap Doctors**: **`77` diagnostic facts carrying reactive `.fix-card` repair workflows** diagnosing Kerberos clock skew, SSH key permission traps, `searchsploit` PoC hazards (hardcoded Burp proxies, Python 2 syntax, C compile flags), TLS/NLA handshakes, async Windows service-stop locks, Nmap `--open` omitted hosts, and tunnel faults.
 - **Study & Reference Content**: `37` complete practice box walkthroughs, `117` flag-annotated tools, and `13` on-host staging payloads across Windows, Linux, and Active Directory.
 - **UI Routes**: `21` hash routes across `18` route modules.
 

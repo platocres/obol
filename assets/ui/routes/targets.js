@@ -22,11 +22,11 @@
     var hostFacts = (OBOL.store && OBOL.store.factSetForTarget) ? OBOL.store.factSetForTarget(ip) : null;
     var idn = (OBOL.store && OBOL.store.targetIdentity) ? OBOL.store.targetIdentity(ip) : { ip: ip, hostname: info.host, domain: info.domain };
     var host = idn.hostname || info.host || '';
-    var dom = idn.domain || info.domain || '';
+    var dom = idn.domain || idn.workgroup || info.domain || '';
 
-    var pInfo = (OBOL.routes && OBOL.routes.target && OBOL.routes.target.classifyHostPorts && hostFacts)
-      ? OBOL.routes.target.classifyHostPorts(ip, hostFacts, eng)
-      : null;
+    var classifyFn = (OBOL.targets && OBOL.targets.classifyHostPorts)
+      || (OBOL.routes && OBOL.routes.target && OBOL.routes.target.classifyHostPorts);
+    var pInfo = info.pInfo || ((classifyFn && hostFacts) ? classifyFn(ip, hostFacts, eng) : null);
 
     var portsHtml = '';
     var portsLabel = 'Ports (' + info.ports.length + ')';
@@ -47,10 +47,12 @@
     }
 
     var credPills = [];
-    if (OBOL.routes && OBOL.routes.target && OBOL.routes.target.hostCredStatuses && hostFacts) {
-      var cStatuses = OBOL.routes.target.hostCredStatuses(ip, hostFacts, eng);
+    var credStatusFn = (OBOL.targets && OBOL.targets.hostCredStatuses)
+      || (OBOL.routes && OBOL.routes.target && OBOL.routes.target.hostCredStatuses);
+    if (credStatusFn && hostFacts && (info.ports.length > 0 || info.lvl !== 'pivot_blocked')) {
+      var cStatuses = credStatusFn(ip, hostFacts, eng);
       var notableCreds = cStatuses.filter(function (c) { return c.status === 'admin' || c.status === 'valid' || c.status === 'for-host'; });
-      if (!notableCreds.length && cStatuses.length) notableCreds = cStatuses.slice(0, 1);
+      if (!notableCreds.length && cStatuses.length && info.ports.length > 0) notableCreds = cStatuses.slice(0, 1);
       notableCreds.slice(0, 3).forEach(function (c) {
         credPills.push('<span class="tgt-cred-pill ' + c.badgeCls + '">' + esc(c.user) + ': <b>' + esc(c.badgeLabel) + '</b></span>');
       });
@@ -58,9 +60,21 @@
     if (hostFacts) {
       var isHostDc = hostFacts.has('ad.dc_confirmed') || hostFacts.has('kerberos.reachable') || hostFacts.has('port:88')
         || ((hostFacts.facts || []).some(function (f) { return f && f.state === 'supported' && f.kind === 'ad.dc_candidate' && /^host:/i.test(f.scope || ''); }));
-      if (isHostDc) credPills.push('<span class="tgt-posture-pill is-dc">DC</span>');
-      if (hostFacts.has('smb.v1')) credPills.push('<span class="tgt-posture-pill is-warn">SMBv1</span>');
-      if (hostFacts.has('smb.null_session')) credPills.push('<span class="tgt-posture-pill is-warn">Null Auth</span>');
+      if (isHostDc) {
+        credPills.push('<span class="tgt-posture-pill is-dc">DC</span>');
+      } else if (hostFacts.has('ports.open') && /^windows/i.test(info.os || '') && (hostFacts.has('port:445') || hostFacts.has('smb.reachable')) && !hostFacts.has('port:88') && !hostFacts.has('port:389')) {
+        credPills.push('<span class="tgt-posture-pill" title="Scanned Windows host without Kerberos (88) or LDAP (389) open; not a Domain Controller">Member / Non-DC</span>');
+      }
+      if (hostFacts.has('smb.v1')) credPills.push('<span class="tgt-posture-pill is-warn" title="SMBv1 enabled on 445/tcp">SMBv1</span>');
+      if (OBOL.ports && OBOL.ports.targetFirewallBadge) {
+        var fwBadge = OBOL.ports.targetFirewallBadge(ip, hostFacts, eng);
+        if (fwBadge) credPills.push(fwBadge);
+      }
+      var hostLeads = (OBOL.targets && OBOL.targets.explainHostLeads) ? OBOL.targets.explainHostLeads(ip, hostFacts, eng) : [];
+      hostLeads.forEach(function (ld) {
+        var tip = ld.title + '\nMatched Signature: ' + (ld.signature || '').replace(/\s*\n\s*/g, ' | ') + '\nWhy It Matters: ' + ld.meaning + (ld.moveTitle ? ('\nUnlocks: ' + ld.moveTitle) : '') + '\n(Click to open full Lead Breakdown in Target Dossier)';
+        credPills.push('<a href="#/target/' + U.attr(ip) + '" class="tgt-posture-pill is-warn" style="text-decoration:none;cursor:pointer" title="' + U.attr(tip) + '">' + esc(ld.badge) + '</a>');
+      });
     }
     var credStripHtml = credPills.length ? ('<div class="tgt-cred-strip">' + credPills.join('') + '</div>') : '';
 
@@ -69,7 +83,9 @@
     var flags = info.flags
       ? '<span class="hb-flags">' + OBOL.ic('flag') + ' ' + info.flags + ' Flag' + (info.flags === 1 ? '' : 's') + '</span>'
       : (flagsOn
-          ? '<span class="hb-flags hb-noflag">No Flags Yet</span>'
+          ? (info.flagsSweptEmpty
+              ? '<span class="hb-flags hb-noflag" title="User and admin flag sweeps completed with no local.txt or proof.txt present on this host">No Flags on Host (Swept)</span>'
+              : '<span class="hb-flags hb-noflag">No Flags Yet</span>')
           : '<span class="hb-flags hb-noflag">' + (info.lvl === 'privileged' ? 'Compromised (Admin)' : info.lvl === 'foothold' ? 'Foothold Active' : 'In Scope') + '</span>');
     var nextHtml = info.next ? '<span class="hb-next" title="' + U.attr(info.next) + '">&rarr; ' + esc(info.next) + '</span>'
       : (info.lvl === 'privileged' ? '<span class="hb-next hb-next-done">Owned</span>' : '');
@@ -78,13 +94,26 @@
       ? '<span class="hb-focus-chip is-on" title="Active target for Cockpit &amp; Cruise">● Active</span>'
       : '<button type="button" class="hb-focus-btn" data-focus-ip="' + U.attr(ip) + '" title="Set ' + U.attr(ip) + ' as active target">Focus</button>';
 
-    var hasHostActs = (acts || []).some(function (a) { return a && (a.target === ip || a.scope === 'host:' + ip); });
-    var flow = (hasHostActs && OBOL.chainview) ? OBOL.chainview.hostFlow(ip, acts || []) : '';
+    var hasHostActs = (acts || []).some(function (a) {
+      if (!a) return false;
+      if (a.target === ip || a.scope === 'host:' + ip) return true;
+      if (a.command && String(a.command).indexOf(ip) !== -1) return true;
+      return false;
+    });
+    var flow = (hasHostActs && OBOL.chainview) ? OBOL.chainview.hostFlow(ip, acts || [], { requireMilestone: true }) : '';
     var apathPreview = flow
       ? '<details class="tgt-apath-preview"><summary>Attack Path Walked</summary><div class="tgt-apath-body">' + flow + '</div></details>'
       : '';
     var prevIps = (info.t && Array.isArray(info.t.previousIps) && info.t.previousIps.length) ? info.t.previousIps : [];
     var editDrawer = (OBOL.targets && OBOL.targets.renderEditDrawer) ? OBOL.targets.renderEditDrawer(ip) : '';
+    var osValHtml = info.os
+      ? esc(info.os)
+      : (info.lvl === 'pivot_blocked' ? 'Unreachable Directly (0 open ports)' : 'Not Fingerprinted Yet');
+    var noPortsHtml = info.lvl === 'pivot_blocked'
+      ? '<span class="hb-port-none">0 open TCP ports from Kali (behind pivot)</span>'
+      : (info.lvl === 'scan_retry'
+        ? '<span class="hb-port-none">0 open ports reported (retry without --open)</span>'
+        : '<span class="hb-port-none">No Ports Yet</span>');
 
     return '<article class="hb-tcard tgt-card ws-clear-box hb-lvl-' + info.lvl + (isFocused ? ' is-focused' : '') + '" data-tid="' + esc(info.t.id) + '">'
       + '<div class="tgt-card-bar">'
@@ -104,11 +133,11 @@
       + '<div class="hb-tcard-main tgt-main">'
       +    editDrawer
       + '  <div class="tgt-meta">'
-      + '    <div class="tgt-row"><span class="tgt-k">OS</span><span class="tgt-v' + (info.os ? '' : ' tgt-empty') + '">' + (info.os ? esc(info.os) : 'Not Fingerprinted Yet') + '</span></div>'
+      + '    <div class="tgt-row"><span class="tgt-k">OS</span><span class="tgt-v' + (info.os ? '' : ' tgt-empty') + '">' + osValHtml + '</span></div>'
       + '    <div class="tgt-row"><span class="tgt-k">Domain</span><span class="tgt-v' + (dom ? '' : ' tgt-empty') + '">' + (dom ? esc(dom) : 'None Known Yet') + '</span></div>'
       + '  </div>'
       +    credStripHtml
-      + '  <div class="tgt-ports"><span class="tgt-k">' + esc(portsLabel) + '</span><div class="hb-ports">' + (portsHtml || '<span class="hb-port-none">No Ports Yet</span>') + '</div></div>'
+      + '  <div class="tgt-ports"><span class="tgt-k">' + esc(portsLabel) + '</span><div class="hb-ports">' + (portsHtml || noPortsHtml) + '</div></div>'
       +    (svcs ? '<div class="tgt-svcs">' + svcs + '</div>' : '')
       +    apathPreview
       + '  <div class="hb-tfoot">' + flags + nextHtml + '</div>'
@@ -116,7 +145,7 @@
       + '</article>';
   }
 
-  var PRIORITY = { foothold: 5, credentialed: 4, enumerated: 3, discovered: 2, privileged: 1 };
+  var PRIORITY = { foothold: 5, credentialed: 4, enumerated: 3, discovered: 2, scan_retry: 2, privileged: 1, pivot_blocked: 0 };
 
   function computeTargetBoard(eng) {
     var targets = (eng && eng.targets) || [];
@@ -135,13 +164,13 @@
       all: sortedInfos.length,
       foothold: sortedInfos.filter(function (i) { return i.lvl === 'foothold' || i.lvl === 'credentialed'; }).length,
       privileged: sortedInfos.filter(function (i) { return i.lvl === 'privileged'; }).length,
-      recon: sortedInfos.filter(function (i) { return i.lvl === 'discovered' || i.lvl === 'enumerated'; }).length,
+      recon: sortedInfos.filter(function (i) { return i.lvl === 'discovered' || i.lvl === 'scan_retry' || i.lvl === 'enumerated' || i.lvl === 'pivot_blocked'; }).length,
     };
     var q = (_query || '').trim().toLowerCase();
     var filtered = sortedInfos.filter(function (i) {
       if (_filter === 'foothold' && i.lvl !== 'foothold' && i.lvl !== 'credentialed') return false;
       if (_filter === 'privileged' && i.lvl !== 'privileged') return false;
-      if (_filter === 'recon' && i.lvl !== 'discovered' && i.lvl !== 'enumerated') return false;
+      if (_filter === 'recon' && i.lvl !== 'discovered' && i.lvl !== 'scan_retry' && i.lvl !== 'enumerated' && i.lvl !== 'pivot_blocked') return false;
       if (q) {
         var hay = [i.ip, i.host, i.os, i.domain, (i.ports || []).join(' '), (i.svcs || []).join(' ')].join(' ').toLowerCase();
         if (hay.indexOf(q) === -1) return false;
@@ -365,7 +394,7 @@
     });
 
     U.on(mount, 'click', '.btn-copy', function (e, b) {
-      U.copy(b.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(b.getAttribute('data-copy'), b).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     if (OBOL.targets && OBOL.targets.bindEditDrawer) {

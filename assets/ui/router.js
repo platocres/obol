@@ -1,7 +1,7 @@
 /*!
- * obol ui — router.js
+ * obol ui - router.js
  * A tiny deterministic hash router. Each navigation renders the target route into #view
- * EXACTLY ONCE (no setTimeout double-paint, no historical wrapper chain — the old
+ * EXACTLY ONCE (no setTimeout double-paint, no historical wrapper chain - the old
  * #/path-rendered-twice bug is the anti-pattern this avoids). Routes may be lazy: a route
  * can declare an async `ensure()` that loads its bundle once before first render.
  */

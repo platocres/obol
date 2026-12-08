@@ -53,7 +53,7 @@ Every terminal paste or log file attachment flows through a deterministic pre-no
 flowchart TD
     Paste["<b>Raw Terminal Paste / Multi-Command Session</b><br/>stdout, echoed command, active target, copied-command queue"]
     Paste --> Norm["<b>1. Pre-Parser Signal Normalization</b><br/>ANSI stripping, carriage-return overwrite resolution, multiplexer split-pane peel, 80-col hash & LDIF unwrap, tunnel/wrapper peel"]
-    Paste --> Env["<b>2. Context Envelope Builder</b><br/>Copied-command ring buffer + recent activities + 370-move catalog match, shell prompt locus, argument echo subtraction, HTTP header isolation"]
+    Paste --> Env["<b>2. Context Envelope Builder</b><br/>Copied-command ring buffer + recent activities + 388-move catalog match, shell prompt locus, argument echo subtraction, HTTP header isolation"]
     Norm --> T1["<b>3. Tier 1: Tool-Signature Parsers</b><br/>Network scan, directory, web, host, credential, service, database, and exploit-db domain extractors"]
     Env --> T1
     T1 --> T2["<b>4. Tier 2: Structural Shape & Family Resemblance</b><br/>Command-less port tables, raw HTTP responses, hashes, kernel banners, ACL/ADCS families"]
@@ -104,7 +104,7 @@ When Tier 3 evaluates a paste, it intersects five orthogonal signals:
    - Automatically resolves the move's `produces` contract and `phase` from the methodology catalog.
    - Verifies both service compatibility and tool compatibility during source binding so a copied command never bleeds its `actionId` onto an unrelated paste.
 2. **Catalog-Wide Move Matching**:
-   - When an operator types a command manually without clicking Copy - or jumps ahead to a move whose card is still gated - the engine scores the command tool and flags against **all 370 moves in the catalog** (including gated moves) to recover the intended `produces` contract.
+   - When an operator types a command manually without clicking Copy - or jumps ahead to a move whose card is still gated - the engine scores the command tool and flags against **all 388 moves in the catalog** (including gated moves) to recover the intended `produces` contract.
 3. **Temporal Chaining**:
    - Inspects the most recent activities on the active host so two-step "locate then inspect" sequences (such as discovering a configuration file or principal in paste `N-1` and dumping its contents in paste `N`) preserve identity context.
 4. **Markup-Scoped Wrapper-Delta Diffing**:
@@ -235,7 +235,7 @@ When an operator pastes raw terminal output into OBOL, they are issuing an **imp
    - OBOL scans up to `100,000` lines (`10 MB`) in milliseconds with **100% deterministic recall**: line 95,000 is evaluated with the exact same precision as line 1.
 2. **Formal Proof-Graph Memory & Zero Hallucinated Syntax**:
    - LLMs frequently hallucinate flags between tool generations (mixing `crackmapexec` and `nxc`, `impacket` script flags, or `certipy` and `bloodyAD` syntax), drop discovered FQDNs or NTLM hashes after several turns, and re-suggest checks that already failed 20 minutes earlier.
-   - OBOL maintains an explicit mathematical state graph (`supported`, `refuted`, `settled_by`, `obsoleted_by`) across 370 moves and hydrates every command template from the live fact ledger (`TARGET`, `DOMAIN`, `DC_IP`, `USER`, `PASSWORD`, `NT HASH`, `KRB5CCNAME`). Once a path is refuted (e.g., SMB signing required) or settled, it is demoted or retired automatically.
+   - OBOL maintains an explicit mathematical state graph (`supported`, `refuted`, `settled_by`, `obsoleted_by`) across 388 moves and hydrates every command template from the live fact ledger (`TARGET`, `DOMAIN`, `DC_IP`, `USER`, `PASSWORD`, `NT HASH`, `KRB5CCNAME`). Once a path is refuted (e.g., SMB signing required) or settled, it is demoted or retired automatically.
 3. **Zero Prompt Engineering (Paste = Query)**:
    - Using an LLM requires continuously explaining context (*"I am on a Windows foothold as `svc_sql`, I tried X and got error Y, what should I run next?"*).
    - In OBOL, the paste *is* the query. The Operator Attention Frame, shell prompt telemetry, and 3-tier parser infer what command was run, which host and privilege locus it ran from, whether it succeeded or hit a protocol blocker, and what downstream moves are now unlocked.

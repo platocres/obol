@@ -17,13 +17,16 @@
     { id: "ghostwire", label: "Ghostwire" }, { id: "amber", label: "Amber" },
     { id: "neon", label: "Neon" }, { id: "daylight", label: "Daylight" }
   ];
-  var MOTION = ["full", "off"];
-  var MOTION_LABEL = { full: "◉ Motion: on", off: "○ Motion: off" };
+  var MOTION = ["off", "reduced", "full"];
+  var MOTION_LABEL = { off: "Off", reduced: "Reduced", full: "Full" };
 
   function currentSkin() {
     try { return document.documentElement.getAttribute("data-skin") || (OBOL.store && OBOL.store.pref().skin) || "obol"; } catch (e) { return "obol"; }
   }
-  function motionLevel() { return lsGet(LS_MOTION) === "off" ? "off" : "full"; }
+  function motionLevel() {
+    var m = lsGet(LS_MOTION);
+    return (m === "full" || m === "reduced") ? m : "off";
+  }
   function osReducedMotion() {
     try { return !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
   }
@@ -39,20 +42,21 @@
       return /\b(?:Linux|Kali)\b/i.test(uaPlat) || /\b(?:Linux|Kali)\b/i.test(plat) || /\b(?:Linux|Kali)\b/i.test(ua);
     } catch (e) { return false; }
   }
-  function surfaceAlpha() { var v = parseFloat(lsGet(LS_OPACITY)); return (v >= 0 && v <= 1) ? v : 0.5; }
+  function surfaceAlpha() { var v = parseFloat(lsGet(LS_OPACITY)); return (v >= 0 && v <= 1) ? v : 0.88; }
   function applySurfaceAlpha(v) { try { document.documentElement.style.setProperty("--surface-alpha", String(v)); } catch (e) {} }
   function coinsOn() { return !OBOL.coins || OBOL.coins.enabled(); }
   function toast(m, k) { try { if (OBOL.util && OBOL.util.toast) OBOL.util.toast(m, k); } catch (e) {} }
 
   var panel = null, btn = null, hint = null, open = false, hintOpen = false, hintShownOnLanding = false;
-  var skinBtns = [], motionBtn = null, coinBtn = null;
+  var skinBtns = [], motionBtns = [], motionBtn = null, coinBtn = null;
 
   function setMotionLevel(next) {
-    var val = next === "off" ? "off" : "full";
+    var val = (next === "full" || next === "reduced") ? next : "off";
     lsSet(LS_MOTION, val);
-    try { document.documentElement.setAttribute("data-motion", (val === "off" || osReducedMotion()) ? "off" : "full"); } catch (e) {}
+    var eff = val === "off" ? "off" : ((val === "reduced" || osReducedMotion()) ? "reduced" : "full");
+    try { document.documentElement.setAttribute("data-motion", eff); } catch (e) {}
     if (OBOL.backdrop) OBOL.backdrop.update();
-    if (motionBtn) syncMotion();
+    if (motionBtns.length) syncMotion();
     if (OBOL.coins && OBOL.coins.updateMotion) OBOL.coins.updateMotion();
     if (OBOL.tips && OBOL.tips.refresh) OBOL.tips.refresh();
     if (val === "off") dismissHint(true);
@@ -198,15 +202,23 @@
     panel.appendChild(skinWrap);
 
     panel.appendChild(sectionTitle("Effects"));
-    var fx = document.createElement("div"); fx.className = "obol-set-row";
-    motionBtn = document.createElement("button"); motionBtn.type = "button"; motionBtn.className = "obol-set-btn";
-    motionBtn.addEventListener("click", function (e) {
-      e.stopPropagation();
-      var next = MOTION[(MOTION.indexOf(motionLevel()) + 1) % MOTION.length];
-      setMotionLevel(next);
+    var motionRow = document.createElement("div"); motionRow.className = "obol-set-row obol-set-motion-row";
+    motionRow.setAttribute("role", "group"); motionRow.setAttribute("aria-label", "Motion graphics");
+    var motionLbl = document.createElement("span"); motionLbl.className = "obol-set-sublbl"; motionLbl.textContent = "Motion:";
+    motionRow.appendChild(motionLbl);
+    MOTION.forEach(function (mId) {
+      var mb = document.createElement("button"); mb.type = "button"; mb.className = "obol-set-btn obol-set-motion";
+      mb.dataset.motion = mId; mb.setAttribute("data-motion-opt", mId);
+      mb.textContent = MOTION_LABEL[mId];
+      mb.addEventListener("click", function (e) { e.stopPropagation(); setMotionLevel(mId); });
+      motionBtns.push(mb); motionRow.appendChild(mb);
     });
-    fx.appendChild(motionBtn);
+    motionBtn = motionBtns[0] || null;
+    panel.appendChild(motionRow);
+
+    var fx = document.createElement("div"); fx.className = "obol-set-row";
     coinBtn = document.createElement("button"); coinBtn.type = "button"; coinBtn.className = "obol-set-btn";
+    coinBtn.id = "obol-settings-coins";
     coinBtn.addEventListener("click", function (e) {
       e.stopPropagation();
       var on = coinsOn(); if (OBOL.coins) OBOL.coins.setEnabled(!on); syncCoins();
@@ -308,8 +320,20 @@
     syncSkins();
   }
   function syncSkins() { var cur = currentSkin(); skinBtns.forEach(function (b) { b.classList.toggle("active", b.dataset.skin === cur); }); }
-  function syncMotion() { motionBtn.textContent = MOTION_LABEL[motionLevel()]; motionBtn.classList.toggle("active", motionLevel() !== "off"); }
-  function syncCoins() { var on = coinsOn(); coinBtn.innerHTML = OBOL.ic("coin") + " Coin bursts: " + (on ? "on" : "off"); coinBtn.classList.toggle("active", on); }
+  function syncMotion() {
+    var cur = motionLevel();
+    motionBtns.forEach(function (b) {
+      var isAct = b.dataset.motion === cur;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-pressed", isAct ? "true" : "false");
+    });
+  }
+  function syncCoins() {
+    var on = coinsOn();
+    coinBtn.innerHTML = OBOL.ic("coin") + " Coin Bursts: " + (on ? "On" : "Off");
+    coinBtn.classList.toggle("active", on);
+    coinBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  }
   function syncAll() { syncSkins(); syncMotion(); syncCoins(); }
   function toggle() { open ? close() : openPanel(); }
   function openPanel() {
@@ -318,13 +342,20 @@
   }
   function close() { open = false; panel.hidden = true; btn.setAttribute("aria-expanded", "false"); }
 
-  function init() { applySurfaceAlpha(surfaceAlpha()); build(); }
+  function init() {
+    var curMotion = motionLevel();
+    var effMotion = curMotion === "off" ? "off" : ((curMotion === "reduced" || osReducedMotion()) ? "reduced" : "full");
+    try { document.documentElement.setAttribute("data-motion", effMotion); } catch (e) {}
+    applySurfaceAlpha(surfaceAlpha());
+    build();
+  }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
   OBOL.settings = {
     open: openPanel,
     close: close,
     motionLevel: motionLevel,
     setMotion: setMotionLevel,
+    surfaceAlpha: surfaceAlpha,
     syncHint: syncHint,
     dismissHint: dismissHint,
     isLinuxClient: isLinuxClient

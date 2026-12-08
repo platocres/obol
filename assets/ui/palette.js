@@ -1,5 +1,5 @@
 /*!
- * obol ui — palette.js — the ⌘K / Ctrl+K command palette. Fuzzy-searches every methodology
+ * obol ui - palette.js - the Cmd+K / Ctrl+K command palette. Fuzzy-searches every methodology
  * command (across all pack actions) plus nav routes; Enter copies the command with {{tokens}}
  * filled from the active engagement's params + facts + profile, or navigates for a route.
  * Always available (global keydown); the index builds lazily on first open.
@@ -14,9 +14,27 @@
 
   function esc(s) { return U.esc(s); }
 
+  function shortNote(note) {
+    var s = String(note || '').replace(/\{\{[^}]+\}\}/g, '').replace(/\s+/g, ' ').trim();
+    if (s.length > 105) s = s.slice(0, 102).trim() + '...';
+    return s;
+  }
+
+  function formatVariantLabel(c) {
+    if (!c) return '';
+    var parts = [];
+    if (c.method_label) parts.push(String(c.method_label).trim());
+    var stepTxt = c.step_label ? String(c.step_label).trim() : '';
+    if (c.method_step && stepTxt) parts.push('Step ' + c.method_step + ': ' + stepTxt);
+    else if (stepTxt) parts.push(stepTxt);
+    else if (c.method_step) parts.push('Step ' + c.method_step);
+    else if (!c.method_label && c.method) parts.push(String(c.method).trim());
+    return parts.join(' · ');
+  }
+
   function buildIndex() {
     if (cmdIndex && cmdIndex.length > 20) return cmdIndex;
-    var out = [];
+    var out = [{ kind: 'action', label: 'Ports & Firewall Drawer', hint: 'open drawer', action: 'portfw' }];
     // nav routes
     document.querySelectorAll('header nav a[href^="#/"]').forEach(function (a) {
       out.push({ kind: 'nav', label: a.textContent.trim(), hint: 'go to', href: a.getAttribute('href') });
@@ -24,9 +42,22 @@
     // every pack action command variant
     (OBOL.packs ? OBOL.packs.actions() : []).forEach(function (act) {
       var cmds = (act.commands && act.commands.length) ? act.commands : [{ run: act.command, tool: act.tool }];
-      cmds.forEach(function (c) {
+      cmds.forEach(function (c, ci) {
         if (!c || !c.run) return;
-        out.push({ kind: 'cmd', label: act.title, hint: (c.tool || act.tool || 'cmd'), run: c.run, lane: OBOL.phases.phaseOfAction(act) });
+        out.push({
+          kind: 'cmd',
+          actionId: act.id,
+          cmdIndex: ci,
+          label: act.title,
+          hint: (c.tool || act.tool || 'cmd'),
+          methodLabel: c.method_label || '',
+          methodStep: c.method_step || 0,
+          stepLabel: c.step_label || '',
+          variant: formatVariantLabel(c),
+          note: shortNote(c.note || ''),
+          run: c.run,
+          lane: OBOL.phases.phaseOfAction(act)
+        });
       });
     });
     // arsenal tools that need setup (not Kali-default) - Ctrl+K to find a tool + copy its install one-liner
@@ -58,7 +89,10 @@
     var idx = buildIndex();
     if (!q) { filtered = idx.slice(0, 40); }
     else {
-      filtered = idx.map(function (it) { return { it: it, s: score(it.label + ' ' + it.hint + ' ' + (it.run || ''), q) }; })
+      filtered = idx.map(function (it) {
+        var hay = it.label + ' ' + it.hint + ' ' + (it.variant || '') + ' ' + (it.note || '') + ' ' + (it.actionId || '') + ' ' + (it.run || '');
+        return { it: it, s: score(hay, q) };
+      })
         .filter(function (x) { return isFinite(x.s); })
         .sort(function (a, b) { return b.s - a.s; })
         .slice(0, 40).map(function (x) { return x.it; });
@@ -82,16 +116,28 @@
 
   function renderList() {
     list.innerHTML = filtered.map(function (it, i) {
-      var right = it.kind === 'cmd' ? '<code class="pal-run">' + esc(fill(it.run)) + '</code>'
-        : it.kind === 'tool' ? (it.run ? '<code class="pal-run">' + esc(it.run) + '</code>' : '<span class="pal-go">Loadout →</span>')
-        : '<span class="pal-go">' + esc(it.href) + '</span>';
       var tag = it.kind === 'cmd' ? '<span class="ph-chip ph-' + esc(it.lane) + '">' + esc(it.hint) + '</span>'
         : it.kind === 'tool' ? '<span class="pal-navtag pal-tooltag">' + esc(it.hint) + '</span>'
         : '<span class="pal-navtag">nav</span>';
+      if (it.kind === 'cmd') {
+        var varBadge = it.variant ? '<span class="pal-variant">' + esc(it.variant) + '</span>' : '';
+        var noteLine = it.note ? '<div class="pal-note">' + esc(it.note) + '</div>' : '';
+        return '<li class="pal-item pal-item-cmd' + (i === sel ? ' sel' : '') + '" data-i="' + i + '"'
+          + (it.actionId ? (' data-action="' + esc(it.actionId) + '" data-cmd-index="' + it.cmdIndex + '"') : '') + '>'
+          + tag
+          + '<div class="pal-main">'
+          + '<div class="pal-top"><span class="pal-label">' + esc(it.label) + '</span>' + varBadge + '</div>'
+          + noteLine
+          + '<code class="pal-run">' + esc(fill(it.run)) + '</code>'
+          + '</div>'
+          + '</li>';
+      }
+      var right = it.kind === 'tool' ? (it.run ? '<code class="pal-run">' + esc(it.run) + '</code>' : '<span class="pal-go">Loadout -></span>')
+        : '<span class="pal-go">' + esc(it.href || it.hint || '') + '</span>';
       return '<li class="pal-item' + (i === sel ? ' sel' : '') + '" data-i="' + i + '">' + tag
         + '<span class="pal-label">' + esc(it.label) + '</span>' + right + '</li>';
     }).join('') || '<li class="pal-empty">No matches</li>';
-    var s = list.querySelector('.pal-item.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
+    var s = list.querySelector('.pal-item.sel'); if (s && s.scrollIntoView) s.scrollIntoView({ block: 'nearest' });
   }
 
   function open() {
@@ -105,11 +151,15 @@
 
   function activate(i) {
     var it = filtered[i]; if (!it) return;
+    if (it.kind === 'action' && it.action === 'portfw') { close(); if (OBOL.portDrawer) OBOL.portDrawer.open(); return; }
     if (it.kind === 'nav') { close(); OBOL.router.go(it.href); return; }
-    if (it.kind === 'tool' && !it.run) { close(); OBOL.router.go(it.href); return; }  // staged tool → open Loadout
+    if (it.kind === 'tool' && !it.run) { close(); OBOL.router.go(it.href); return; }  // staged tool -> open Loadout
     var text = it.kind === 'tool' ? it.run : fill(it.run);
     U.copy(text).then(function (ok) { U.toast(ok ? (it.kind === 'tool' ? 'Install command copied' : 'Command copied') : 'Copy failed', ok ? '' : 'err'); });
     close();
+    if (it.kind === 'cmd' && it.actionId && OBOL.routes && OBOL.routes.path && typeof OBOL.routes.path.focusCommand === 'function') {
+      OBOL.routes.path.focusCommand(it.actionId, it.cmdIndex);
+    }
   }
 
   function build() {

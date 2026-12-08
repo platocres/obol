@@ -1,7 +1,7 @@
 /*!
- * obol ui — chainview.js — shared renderer for the Attack Path ribbon.
+ * obol ui - chainview.js - shared renderer for the Attack Path ribbon.
  * One place builds the dense "what led to what → the flags" block ribbon from a chain (engine/
- * chain.js), so the per-target page and the engagement-wide view are byte-for-byte identical — a
+ * chain.js), so the per-target page and the engagement-wide view are byte-for-byte identical - a
  * single-target engagement's ribbon looks exactly like that target's own page.
  */
 (function (root) {
@@ -32,15 +32,21 @@
   }
 
   // Build the chain for one host and return the full `.apath-flow` (or '' when nothing walked yet).
-  function hostFlow(ip, activities) {
+  function hostFlow(ip, activities, opts) {
     if (!(OBOL.chain && OBOL.store)) return '';
     var facts = OBOL.store.factSetForTarget(ip);
     var steps = OBOL.chain.build({ facts: facts, activities: activities || (OBOL.store.active().activities || []), actions: OBOL.packs.actions(), host: ip });
+    if (opts && opts.requireMilestone) {
+      var hasMilestone = steps.some(function (s) {
+        return s && s.kind !== 'target.configured' && s.kind !== 'host.up' && s.kind !== 'ports.open';
+      });
+      if (!hasMilestone) return '';
+    }
     return steps.length ? '<div class="apath-flow">' + ribbon(steps) + '</div>' : '';
   }
 
   // The engagement-wide Attack Path: one host's ribbon per target that has walked something, each
-  // under a compact "IP hostname" header (shown even for a single target — a glanceable anchor).
+  // under a compact "IP hostname" header (shown even for a single target - a glanceable anchor).
   // Returns '' when nothing has been walked anywhere yet.
   function engagement() {
     var eng = (OBOL.store && OBOL.store.active()) || {};
@@ -52,7 +58,7 @@
     }).filter(Boolean);
     if (!flows.length) return '';
     return flows.map(function (f) {
-      // Labelled identity strip — IP always, hostname/domain as obol proves them (a glanceable anchor).
+      // Labelled identity strip - IP always, hostname/domain as obol proves them (a glanceable anchor).
       var idn = (OBOL.store && OBOL.store.targetIdentity) ? OBOL.store.targetIdentity(f.ip) : { ip: f.ip, hostname: '', domain: '' };
       function chip(k, v, cls) { return '<span class="ident-inline"><span class="ii-k">' + k + '</span><span class="ii-v ' + (cls || '') + '">' + esc(v) + '</span></span>'; }
       var strip = chip('IP', idn.ip, '') + (idn.hostname ? chip('Hostname', idn.hostname, 'ident-host') : '') + (idn.domain ? chip('Domain', idn.domain, '') : '');

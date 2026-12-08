@@ -4,23 +4,37 @@
 
 **Live Application:** **[https://obol.platocres.workers.dev](https://obol.platocres.workers.dev)****)
 
-OBOL is a deterministic penetration-testing operator cockpit built for hands-on lab networks, certification exams (OSCP, CPTS, PNPT), and authorized internal security assessments. Every engagement ledger, credential vault, SharpHound `.zip` collection, and proof screenshot lives locally in your browser's `IndexedDB`. Every fact exists only because terminal output you pasted proved it, and every command auto-fills with your active target, domain, credential, authentication realm, and listener parameters.
+**Quick Links:** [What's New (Dec 2026)](#whats-new-in-the-december-2026-update-v132) | [Privacy & DevTools Verification](#privacy-architecture--how-to-verify-it-in-devtools-f12) | [Changelog](CHANGELOG.md) | [Architecture](ARCHITECTURE.md) | [Contextual Inference](INFERENCE.md) | [Causal Ranking](RANKING.md)
 
-**Quick Links:** [What's New (Nov 2026)](#whats-new-in-the-november-2026-update) | [Privacy & DevTools Verification](#privacy-architecture--how-to-verify-it-in-devtools-f12) | [Changelog](CHANGELOG.md) | [Architecture](ARCHITECTURE.md) | [Contextual Inference](INFERENCE.md) | [Causal Ranking](RANKING.md)
+![OBOL End-to-End Deterministic Operator Workflow from Raw Paste to Cockpit Method Tabs, Multi-Host AD Attack Graph, Scoreboard, and AST-Paginated Report](screenshots/hero-workflow.gif)
 
-![OBOL Engagement Hub showing a 4-host Active Directory assessment with 4 owned targets, 8 captured flags, 5 credentials, and live workspace tree](screenshots/hub.png)
+OBOL is an **exam-legal, zero-execution, zero-LLM deterministic penetration-testing operator cockpit** (`388` moves, `1,615+` runnable commands across `19` methodology packs) built for hands-on lab networks, certification exams (OSCP, CPTS, PNPT), and authorized internal security assessments. It never sends target traffic, opens sockets, or "auto-pwns" boxes for you; instead, it eliminates tab-thrashing, shell-quoting traps, cross-host credential contamination, and 3 AM report assembly. Every engagement ledger, credential vault, SharpHound `.zip` collection, and proof screenshot lives locally in your browser's `IndexedDB`, every fact exists only because terminal output you pasted proved it, and every command auto-fills with your active target, domain, credential, authentication realm, execution locus, and listener parameters.
+
+![OBOL Engagement Hub showing the 6-host Operation Aegis enterprise campaign with owned targets, captured flags, credential ledger, and live workspace tree](screenshots/hub.png)
 
 ---
 
-## What's New in the November 2026 Update
+## What's New in the December 2026 Update (`v13.2`)
 
-- **Multi-Host Campaign & Cross-Target Credential Reuse (`#/home`, `#/path`):** Manage entire multi-box networks and Active Directory forests in a single engagement. Credentials, NTLM hashes, and SSH keys recovered on `Host A` are automatically projected onto scanned `Host B` and `Host C` as unvalidated reuse hypotheses (`credential.reuse_candidate`) without fabricating validation state, while isolating machine-bound LAPS secrets (`targetBinding`) and domain-scoped gMSA hashes and synthesizing `tunnel.reachable_via_pivot` across dual-homed subnets.
-- **370 Moves & 1,263 Runnable Commands Across 19 Packs:** Expanded Active Directory (ACL/GPO/ADCS/delegation/cross-trust), Linux and Windows privilege escalation, web exploitation, database pivoting, and post-exploitation coverage with 100% 1:1 4-pillar Field Notes (`Goal`, `Syntax`, `Gotchas`, `Pivot`) and a CSR-accelerated hypergraph ranker (`~20x` faster graph evaluation).
-- **3-Stage Closed-Loop Exploit-DB (`searchsploit`) Auto-Adapter & 50 Reactive Repair Doctors:** Subtracts stock service banners, ranks non-DoS `searchsploit` PoCs by semantic version, inspects `searchsploit -x` source code to bind CLI/constant parameters, warns pre-flight on leftover author Burp proxies (`127.0.0.1:8080`), Python 2 syntax, and C compilation flags, and expands reactive `.fix-card` Error & Trap Doctors to **50** automated repair workflows.
-- **Zero-CVE Custom Binary & Disclosed Web-Source Triage:** Subtracts stock Linux and Windows OS baselines to isolate non-standard privileged SUID, cron, and service binaries (`privesc.custom_binary`) alongside disclosed `.git` repositories, Composer manifests, and LFI source files (`web.source_disclosed`), detecting relative `system()` / `Process.Start()` `PATH` hijacks, writable `.so` / `.dll` imports, hardcoded connection strings, and dangerous web sinks.
-- **5-Tab Hero Operator Deck & 13-Payload On-Host Tool Stager (`#/path`):** Instant access to `Flags & Proof` (`CMD`/`PS` toggles + proof checklist), `Get On Host`, `Persistence & Accounts`, `Shares & File Transfer` (matched Kali HTTP/SMB + target pull-and-run cradles for 13 payloads), and `Cred & AD Ops`.
-- **Client-Side Multi-Domain BloodHound (`#/domain`):** Client-side SharpHound `.zip` / BloodHound CE `.json` Web Worker analysis, multi-column SVG attack-path graphs, `What-If` owned principal simulation, and numbered hop commands with automatic intermediate identity handoff.
-- **5-Tab Findings & AST-Paginated Multi-Profile Report Studio (`#/findings`, `#/report`):** Neon ATT&CK `OBOL Scope` matrix, NIST CSF 2.0 posture with `<details>` control drill-downs, interactive MITRE D3FEND countermeasures, CISA KEV CVE tracking, and paginated paper previews exporting to **PDF**, **`.docx`**, **`.md`**, and **`.html`** across OSCP, CPTS, PNPT, Client Pentest, and Executive profiles.
+- **End-to-End 6-Host Hybrid Enterprise Topology Validation:** Validated across multiple full 6-host hybrid enterprise networks (3-host internal Active Directory domains behind dual-homed Ligolo-ng pivots + 3 standalone Linux/Windows DMZ hosts) and 37+ single-box simulations using thousands of lines of raw, unedited Kali terminal output.
+- **First-Class Method Tabs, Guided Steppers & Dual-Locus Cards (`#/path`):** Explicit `Method 1 / Method 2 / Method 3` tabs (`Base64 (No Network)` vs `Local Compiler` vs `HTTP :8000`), interactive `Step 1 -> Step 2` pills, full-width wrapping command blocks, and unified `RUN FROM: Remote (Kali) | On-Host Shell` cards.
+- **Co-Located `Set Up First` Listener Switcher & Smart Port Orchestration:** Inline `Penelope` (`-ms 20` session-cap tracking + saturation auto-rotation), `rlwrap + nc`, `nc`, and `pwncat-cs` prep blocks directly above callback commands with automatic listener vs HTTP stager port conflict avoidance.
+- **Real-Shell & Degraded-Network Survival (`doctor-recovery.png`):** PowerShell 5.1 AST-verified Windows on-host commands (zero Evil-WinRM `&`/`&&` separator errors), Kali `zsh` `!` history-expansion safety, async Windows `sc.exe` service-stop polling (`1056`/`1062`/`1053`) and recovery rotation, and automatic Nmap `--open` packet-drop omission detection (`Reliable Retry` recovery banner instead of false dead-host states).
+- **AD / Pivot Campaign Cohesion & Origin-First Credential Isolation:** Prevents domain credentials from polluting standalone workgroup hosts (`No AD surface` isolation), automates multi-principal `bloodyAD` writable ACL loops and inline 2-step BloodHound `.zip` card uploads, sequences post-proof loot sweeps (`ConsoleHost_history.txt` / secrets) *before* pivoting, and surfaces sibling host callout banners when an active branch runs dry.
+- **Tabular Scoreboard (`#/scoreboard`) & Modern Kali (Python 3.13 / OpenSSL 3) Arsenal Loadout (`#/loadout`):** Separate `IP Address` and `Hostname` columns with `Captured` / `Pending` / `N/A - Swept` flag states, plus one-script Kali toolkit provisioning (`uv` isolated Python 3.12 runners, Penelope, extracted Sysinternals/pivot archives, and `$WWW` symlinks).
+
+### Reactive Error Recovery & Objective Scoreboard
+
+![OBOL Cockpit showing the Nmap --open Omitted-Host Reliable Retry banner, sibling host callout, and reactive error recovery doctor](screenshots/doctor-recovery.png)
+
+<details>
+<summary><strong>More spotlights: Tabular Multi-Host Scoreboard (`#/scoreboard`) with Captured vs. N/A - Swept Flag States</strong></summary>
+
+<br>
+
+![Multi-host Objective Scoreboard showing IP Address and Hostname columns, captured proof tokens, and N/A - Swept status chips across Operation Aegis](screenshots/scoreboard.png)
+
+</details>
 
 For the complete release breakdown and earlier milestone history, see **[CHANGELOG.md](CHANGELOG.md)**.
 
@@ -31,10 +45,10 @@ For the complete release breakdown and earlier milestone history, see **[CHANGEL
 Most note-taking setups split your attention across a terminal, a cheatsheet tab, a scratchpad of credentials, and a half-finished report template. OBOL closes that loop around a single action: **paste raw terminal output** (`Ctrl+V` anywhere via QuickPaste, or drop multi-command terminal scrollback into the Cockpit).
 
 1. **4-Stage Session Ingestion & 3-Tier Parser Cascade:** Splits multi-command terminal scrollback, strips ANSI escape codes and carriage-return progress-bar overwrites, auto-learns listener and host context, routes output to the right `host:<ip>`, `domain:<name>`, and credential scope, and evaluates `2,250+` pattern matchers, 2D table/KV mappers, and 45-atom contextual inference across `630+` fact-minting rules (`290` distinct fact kinds).
-2. **Causal Ranking & Multi-Target Switcher:** Evaluates all 370 methodology moves against your proven `FactSet` across every target in your engagement roster, ordering ready hypotheses from immediate flag cash-in and earned credential frontiers down to baseline enumeration.
+2. **Causal Ranking & Multi-Target Switcher:** Evaluates all 388 methodology moves against your proven `FactSet` across every target in your engagement roster, ordering ready hypotheses from immediate flag cash-in and earned credential frontiers down to baseline enumeration.
 3. **4-Pillar Field Notes on Every Card:** Every move pairs pre-filled commands with real terminal fixtures (`See It Run`) and structured operator notes (`1 Goal`, `2 Syntax`, `3 Gotchas`, `4 Pivot`).
 
-![OBOL Cockpit showing 4 targets in the multi-host switcher bar, ranked move cards, campaign playbook progress, and 4-pillar Field Notes](screenshots/coach.png)
+![OBOL Cockpit showing Operation Aegis 6-host switcher, Method Tabs, Set Up First Penelope listener pills, RUN FROM locus toggle, and 4-pillar Field Notes](screenshots/coach.png)
 
 ### 5-Tab Hero Operator Deck & 13-Payload Tool Stager
 
@@ -50,7 +64,7 @@ Pinned directly above your ranked move cards in `#/path`, the **Operator Deck** 
 ### Identity-Scoped Context, Truthful Outcomes & Deterministic Intelligence
 
 - **Identity-Scoped Context (`ObolContext`):** Isolates target host, target domain, authentication realm, principal, credential secret/NT hash, service, and execution locus (`On Kali` vs `On Target`). A local account on `WEB01` is never conflated with a domain account on `DC01`.
-- **Truthful Outcome Receipts & 50 Error Doctors:** Separates *an observation* from *operation completion* across `success`, `duplicate`, `completed-negative`, `authorization-denied`, `rejected`, `environment-error`, and `partial`. When a command hits Kerberos clock skew (`KRB_AP_ERR_SKEW`), an IP-based SPN error, OpenSSL 3 legacy FreeRDP TLS rejection, a WMI `Set-WSManQuickConfig` network-token block, an SSH key permission trap, or a broken `searchsploit` PoC, OBOL surfaces a copy-ready **Error Doctor** fix without retiring the underlying move.
+- **Truthful Outcome Receipts & 77 Diagnostic Repair Doctors:** Separates *an observation* from *operation completion* across `success`, `duplicate`, `completed-negative`, `authorization-denied`, `rejected`, `environment-error`, and `partial`. When a command hits Kerberos clock skew (`KRB_AP_ERR_SKEW`), an IP-based SPN error, OpenSSL 3 legacy FreeRDP TLS rejection, a WMI `Set-WSManQuickConfig` network-token block, an SSH key permission trap, async service-restart blocks (`1056`/`1062`/`1053`), Nmap `--open` omitted targets, or a broken `searchsploit` PoC, OBOL surfaces a copy-ready **Error Doctor** fix without retiring the underlying move.
 - **Inspectable Formal Theory:** Read **[INFERENCE.md](INFERENCE.md)** for the 3-tier parser and Wittgensteinian contextual inference cascade, and **[RANKING.md](RANKING.md)** for the 7-tier Causal Frontier & Bayesian utility equations.
 
 ---
@@ -62,7 +76,7 @@ Drop a SharpHound `.zip` collection or BloodHound CE `.json` files straight into
 - **Interactive Multi-Column SVG Attack-Path Graph:** Filter distinct paths to Domain Admin, drag and zoom nodes across multi-hop ACL/GPO/delegation chains, inspect inbound/outbound permissions, or toggle `What-If` ownership on high-value accounts to test hypothetical compromises before spending time roasting or cracking them.
 - **Numbered Route to Domain Admin with Identity Handoff:** Translates abstract BloodHound edges (`GenericAll`, `GenericWrite`, `WriteDacl`, `WriteOwner`, `ForceChangePassword`, `AddKeyCredentialLink`, `GPOAbuse`, `ReadGMSAPassword`, `ReadLAPSPassword`, `AllowedToAct`, `HasSession`, `AdminTo`) into ordered, copy-ready commands (`bloodyAD`, `certipy`, `pygpoabuse.py`, `impacket-*`, `nxc`) that automatically hand off newly compromised principals from hop to hop.
 
-![Client-side BloodHound interactive multi-column SVG Attack-Path Graph showing 16 paths across groups, GPOs, computers, and service accounts to Domain Admins](screenshots/domain-graph.png)
+![Client-side BloodHound interactive multi-column SVG Attack-Path Graph showing Operation Aegis multi-hop paths across groups, GPOs, computers, and service accounts to Domain Admins](screenshots/domain-graph.png)
 
 <details>
 <summary><strong>More screenshots: Numbered Route to Domain Admin &amp; Copy-Ready Multi-Hop Commands</strong></summary>
@@ -110,7 +124,7 @@ Turn your multi-host engagement ledger directly into a submission-ready exam rep
 - **Deterministic AST Paper Pagination:** Renders true paginated paper sheets (`Pages`, `Continuous`, or raw `Markdown`) that keep headings attached to body prose, split multi-page tables with repeated column headers, and pair `local.txt` / `proof.txt` proof screenshots with automated **Report Readiness Pre-Flight** checks (`whoami` + IP + flag verification and exam-restricted tool warnings).
 - **Redaction, Authoring Overrides & 4 Export Formats:** Toggle **Redact Secrets** for safe sharing, customize executive or per-host narrative prose in the Authoring Studio, export to **PDF**, editable **Microsoft Word (`.docx`)**, **Markdown (`.md`)**, or self-contained **HTML (`.html`)**, and copy exact `7z` archive + SHA-256 verification commands from the Submission Packaging drawer.
 
-![Multi-Profile Report Studio showing 4 compromised hosts, 8 verified proof flags, 14 findings, document outline rail, and paginated OSCP Exam Report sheet](screenshots/report.png)
+![Multi-Profile Report Studio showing 6 Operation Aegis enterprise targets, verified proof flags, findings roll-up, document outline rail, and paginated OSCP Exam Report sheet](screenshots/report.png)
 
 ---
 

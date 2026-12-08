@@ -252,13 +252,36 @@
 
     // 2) Fact-driven catalog findings (assets/engine/findings.js + data/findings-catalog.js).
     if (OBOL.findings && OBOL.findings.assess) {
-      var recordCatalogFinding = function (v, h) {
+      var recordCatalogFinding = function (v, h, hostFs) {
         (v.trigger_kinds || []).forEach(function (tk) {
           coveredTriggerKinds[h + '|' + tk] = 1;
           if (!h || h === 'engagement' || (eng.targets || []).length <= 1) {
             coveredTriggerKinds['*|' + tk] = 1;
           }
         });
+        var factCves = [];
+        if (hostFs && typeof hostFs.values === 'function' && v.trigger_kinds && v.trigger_kinds.length) {
+          v.trigger_kinds.forEach(function (tk) {
+            if (!hostFs.has(tk)) return;
+            (hostFs.values(tk) || []).forEach(function (fv) {
+              if (!fv) return;
+              if (fv.cve && /^CVE-\d{4}-\d{4,}$/i.test(String(fv.cve).trim())) factCves.push(String(fv.cve).trim().toUpperCase());
+              if (Array.isArray(fv.cves)) {
+                fv.cves.forEach(function (c) {
+                  if (/^CVE-\d{4}-\d{4,}$/i.test(String(c || '').trim())) factCves.push(String(c).trim().toUpperCase());
+                });
+              }
+              if (tk === 'vuln.vulners_summary' && Array.isArray(fv.top_cves)) {
+                fv.top_cves.slice(0, 3).forEach(function (c) {
+                  if (/^CVE-\d{4}-\d{4,}$/i.test(String(c || '').trim())) factCves.push(String(c).trim().toUpperCase());
+                });
+              }
+            });
+          });
+        }
+        var uniqFactCves = [];
+        factCves.forEach(function (c) { if (uniqFactCves.indexOf(c) < 0) uniqFactCves.push(c); });
+        var baseRefs = Array.isArray(v.refs) ? v.refs.slice() : (v.refs ? [v.refs] : []);
         var fnd = push({
           key: v.key || slug(v.title),
           title: v.title,
@@ -272,8 +295,8 @@
           cwe: v.cwe || '',
           cis: v.cis || '',
           pci: v.pci || '',
-          cve: v.cve || '',
-          refs: Array.isArray(v.refs) ? v.refs.slice() : (v.refs ? [v.refs] : []),
+          cve: v.cve || uniqFactCves.slice(0, 5).join(', '),
+          refs: baseRefs.concat(uniqFactCves.slice(0, 5)),
           trigger_kinds: v.trigger_kinds ? v.trigger_kinds.slice() : [],
         });
         (v.trigger_kinds || []).forEach(function (tk) {
@@ -288,13 +311,13 @@
           var tFs = OBOL.store.factSetForTarget(tIp);
           OBOL.findings.assess(tFs).forEach(function (v) {
             var h = hostForFinding(tFs, v.trigger_kinds, tIp);
-            recordCatalogFinding(v, h);
+            recordCatalogFinding(v, h, tFs);
           });
         });
       }
       OBOL.findings.assess(facts).forEach(function (v) {
         var h = hostForFinding(facts, v.trigger_kinds, primary);
-        recordCatalogFinding(v, h);
+        recordCatalogFinding(v, h, facts);
       });
     }
 
@@ -1086,8 +1109,8 @@
     });
 
     // Copy example command
-    U.on(mount, 'click', '.fw-ex-cmd .btn-copy', function (e, b) {
-      U.copy(b.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+    U.on(mount, 'click', '.btn-copy', function (e, b) {
+      U.copy(b.getAttribute('data-copy'), b).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     function attachHover(wrap, cellSel, keyAttr, htmlFor) {

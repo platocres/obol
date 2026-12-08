@@ -231,20 +231,39 @@
 
   // -------------------------------------------------------- value resolution / autofill --
   // Look up a dotted key (e.g. "target.value", "workspace.wordlist") in a nested context object.
-  function contextValue(context, key) {
+  function rawContextLookup(context, key) {
     var parts = text(key).split('.');
     var cur = context;
     for (var i = 0; i < parts.length; i++) { if (cur == null || typeof cur !== 'object') return ''; cur = cur[parts[i]]; }
     return cur == null ? '' : cur;
   }
+  function contextValue(context, key) {
+    var v = rawContextLookup(context, key);
+    if (v !== '' && v != null) return v;
+    if (key === 'context.dcIp') return rawContextLookup(context, 'target.ip') || rawContextLookup(context, 'target.value') || '';
+    if (key === 'context.adDomain') return rawContextLookup(context, 'context.domain') || '';
+    return '';
+  }
+
+  var AUX_SECRET_RE = /pfx|relay|proxy|accountPassword|newPassword|targetPassword/i;
+  var AD_DOMAIN_BUILDERS = {
+    'tb-bloodyad': 1, 'tb-certipy': 1, 'tb-getnpusers': 1, 'tb-getuserspns': 1,
+    'tb-bloodhound-python': 1, 'tb-kerbrute': 1, 'tb-ldapsearch': 1, 'tb-dig': 1, 'tb-dnsenum': 1,
+    'tb-pkinittools': 1, 'tb-pywhisker': 1, 'tb-impacket-kerberos': 1, 'tb-impacket-rbcd': 1
+  };
 
   // Merge builder.defaults (static), then per-field default + autofill from context, over the
-  // caller's values. Explicit values always win; autofill only fills blanks.
+  // caller's values. Explicit values always win; autofill only fills blanks. Also projects active
+  // credential secrets, authMode switching, local SAM realm flags, in-band transfer mode, and OSCP+ guards.
   function autofill(builder, context, values) {
     var out = {};
+    var explicit = values || {};
+    function hasExplicit(k) { return explicit[k] !== undefined && explicit[k] !== ''; }
+    function hasExplicitAny(k) { return explicit[k] !== undefined; }
+
     var base = (builder && builder.defaults && typeof builder.defaults === 'object') ? builder.defaults : {};
     Object.keys(base).forEach(function (k) { out[k] = base[k]; });
-    Object.keys(values || {}).forEach(function (k) { var v = values[k]; if (v !== undefined) out[k] = v; });
+    Object.keys(explicit).forEach(function (k) { var v = explicit[k]; if (v !== undefined) out[k] = v; });
     arr(builder && builder.fields).forEach(function (field) {
       if (field.type === 'select' && out[field.id] === '') {
         var selDef = (builder && builder.defaults && builder.defaults[field.id] !== undefined)
@@ -258,6 +277,100 @@
       }
       if (out[field.id] === undefined && field.default !== undefined) out[field.id] = field.default;
     });
+
+    var ctx = (context && context.context && typeof context.context === 'object') ? context.context : {};
+    var bid = text(builder && builder.id);
+    var examMode = Boolean(ctx.examMode || (context && context.examMode));
+
+    // OSCP+ Exam-Mode safe default on tb-msfvenom (stageless non-Meterpreter)
+    if (bid === 'tb-msfvenom' && examMode && !hasExplicit('payload') && /meterpreter/i.test(text(out.payload))) {
+      out.payload = 'windows/x64/shell_reverse_tcp';
+    }
+
+    // Zero-outbound egress posture auto-promotes inband-base64 on tb-file-transfer-helper
+    if (bid === 'tb-file-transfer-helper' && ctx.preferInBand && !hasExplicit('method')) {
+      var mField = arr(builder && builder.fields).filter(function (f) { return f && f.id === 'method'; })[0];
+      if (mField && arr(mField.options).some(function (o) { return String(o.value) === 'inband-base64'; })) {
+        out.method = 'inband-base64';
+      }
+    }
+
+    // AuthMode auto-switching (password <-> ntlm <-> kerberos <-> anonymous) when caller did not pin authMode
+    var authField = arr(builder && builder.fields).filter(function (f) { return f && f.id === 'authMode' && f.type === 'select'; })[0];
+    if (authField && !hasExplicit('authMode')) {
+      var hasOpt = function (val) { return arr(authField.options).some(function (o) { return String(o.value) === val; }); };
+      if (ctx.authType === 'ntlm' || (!ctx.hasPassword && ctx.hasNtHash)) {
+        if (hasOpt('ntlm')) out.authMode = 'ntlm';
+      } else if (ctx.authType === 'kerberos' || (!ctx.hasPassword && !ctx.hasNtHash && ctx.hasKerberos)) {
+        if (hasOpt('kerberos-cache')) out.authMode = 'kerberos-cache';
+        else if (hasOpt('kerberos-ticket')) out.authMode = 'kerberos-ticket';
+        else if (hasOpt('kerberos')) out.authMode = 'kerberos';
+      } else if (ctx.hasPassword) {
+        if (out.authMode === 'ntlm' || /^kerberos/.test(text(out.authMode)) || ((out.authMode === 'anonymous' || out.authMode === 'null') && hasOpt('password'))) {
+          if (hasOpt('password')) out.authMode = 'password';
+        }
+      } else if (bid === 'tb-nxc' && !ctx.username && !ctx.secret && !ctx.nthash && !ctx.ccache && hasOpt('anonymous')) {
+        out.authMode = 'anonymous';
+      }
+    }
+
+    // Kerberos FQDN target + kdcHost projection on tb-nxc
+    if (bid === 'tb-nxc') {
+      if (!hasExplicit('kdcHost') && !out.kdcHost && ctx.dcIp) out.kdcHost = ctx.dcIp;
+      if (!hasExplicit('target') && (out.authMode === 'kerberos-cache' || out.authMode === 'kerberos-aes' || (out.authMode === 'pkinit-cert' && !out.doSchannel))) {
+        var tgtHost = rawContextLookup(context || {}, 'target.hostname');
+        var adDom = text(ctx.adDomain || ctx.domain || '');
+        if (adDom === '.') adDom = '';
+        if (tgtHost && !/^(\d{1,3}\.){3}\d{1,3}$/.test(text(tgtHost))) {
+          out.target = text(tgtHost).indexOf('.') > 0 ? text(tgtHost).toLowerCase() : (adDom ? (text(tgtHost) + '.' + adDom).toLowerCase() : text(tgtHost));
+        } else if (context && context.unbound && /^(\d{1,3}\.){3}\d{1,3}$/.test(text(out.target))) {
+          out.target = 'dc01.' + (adDom || 'example.internal');
+        }
+      }
+    }
+
+    // Secret & Kerberos ticket projection from context
+    arr(builder && builder.fields).forEach(function (field) {
+      if (!field || hasExplicit(field.id)) return;
+      if (field.type === 'secret' && (out[field.id] === undefined || out[field.id] === '') && !AUX_SECRET_RE.test(field.id)) {
+        if (field.credentialKind === 'password' && ctx.secret) out[field.id] = ctx.secret;
+        else if ((field.credentialKind === 'ntlm' || field.credentialKind === 'netntlm') && ctx.nthash) out[field.id] = ctx.nthash;
+      } else if ((field.credentialKind === 'kerberos' || field.id === 'ccache' || field.id === 'ticketFile') && (out[field.id] === undefined || out[field.id] === '') && ctx.ccache) {
+        out[field.id] = ctx.ccache;
+      }
+    });
+
+    // Local SAM realm handling (--local-auth on nxc, ./user on Impacket, SQL vs Windows auth on mssqlclient)
+    var hasLocalAuthToggle = arr(builder && builder.fields).some(function (f) { return f && f.id === 'localAuth' && f.type === 'checkbox'; });
+    if (ctx.realm === 'local') {
+      if (hasLocalAuthToggle) {
+        if (!hasExplicitAny('localAuth')) out.localAuth = true;
+        if (!hasExplicit('domain')) out.domain = '';
+      } else if (bid === 'tb-impacket-exec' || bid === 'tb-secretsdump' || bid === 'tb-xfreerdp3') {
+        if (!hasExplicit('domain')) out.domain = '.';
+      } else if (bid === 'tb-mssqlclient') {
+        if (ctx.hasNtHash && !ctx.hasPassword) {
+          if (!hasExplicitAny('windowsAuth')) out.windowsAuth = true;
+          if (!hasExplicit('domain')) out.domain = '.';
+        } else {
+          if (!hasExplicitAny('windowsAuth')) out.windowsAuth = false;
+          if (!hasExplicit('domain')) out.domain = '';
+        }
+      } else if (AD_DOMAIN_BUILDERS[bid] && ctx.adDomain) {
+        if (!hasExplicit('domain') && !out.domain) out.domain = ctx.adDomain;
+        if (bid === 'tb-dig' && !hasExplicit('name') && !out.name) out.name = ctx.adDomain;
+      }
+    } else if (AD_DOMAIN_BUILDERS[bid] && ctx.adDomain) {
+      if (!hasExplicit('domain') && !out.domain) out.domain = ctx.adDomain;
+      if (bid === 'tb-dig' && !hasExplicit('name') && !out.name) out.name = ctx.adDomain;
+    }
+
+    // Dynamic staging URL helper on tb-file-transfer-helper when lhost + stagedFile exist
+    if (bid === 'tb-file-transfer-helper' && !hasExplicit('url') && (!out.url || out.url === '') && ctx.lhost && out.stagedFile) {
+      var hp = String(ctx.httpPort || out.listenPort || '80');
+      out.url = 'http://' + ctx.lhost + (hp === '80' ? '' : (':' + hp)) + '/' + out.stagedFile;
+    }
+
     arr(builder && builder.fields).forEach(function (field) {
       if (field && field.type === 'checkbox' && field.visibleWhen && !conditionMatches(field.visibleWhen, out)) {
         out[field.id] = false;
@@ -324,6 +437,47 @@
     return out;
   }
 
+  function needsLocalSudo(builder, resolved) {
+    var bid = text(builder && builder.id);
+    var portStr = '';
+    if (bid === 'tb-nc-penelope' && (resolved.toolChoice === 'nc' || resolved.toolChoice === 'penelope' || !resolved.toolChoice)) portStr = text(resolved.lport);
+    else if (bid === 'tb-file-transfer-helper' && resolved.method === 'python-http-server') portStr = text(resolved.listenPort);
+    else if (bid === 'tb-file-transfer-helper' && resolved.method === 'impacket-smbserver') return true;
+    else if (bid === 'tb-nfs-rsync' && resolved.mode === 'nfs-mount') return true;
+    else if (bid === 'tb-pspy' && resolved.mode === 'serve') portStr = text(resolved.httpPort);
+    else if ((bid === 'tb-linpeas' || bid === 'tb-winpeas') && resolved.mode === 'serve') portStr = text(resolved.listenPort);
+    else if (bid === 'tb-chisel' && resolved.role === 'server') portStr = text(resolved.serverPort);
+    else if (bid === 'tb-ligolo-ng' && resolved.mode === 'proxy') {
+      var m = /:(\d+)$/.exec(text(resolved.listenAddress));
+      if (m) portStr = m[1];
+    }
+    var n = parseInt(portStr, 10);
+    return !isNaN(n) && n > 0 && n < 1024;
+  }
+
+  function previewFallbackForField(field) {
+    var pe = (OBOL.command && OBOL.command.PREVIEW_EXAMPLES) || {};
+    var fid = text(field && field.id);
+    var af = text(field && field.autofill);
+    if (af === 'target.fuzzurl' || /FUZZ/.test(text(field && field.placeholder))) return 'http://' + (pe.target || '192.0.2.10') + ':8080/FUZZ';
+    if (af === 'target.url' || fid === 'url') return pe.url || ('http://' + (pe.target || '192.0.2.10') + ':8080');
+    if (af === 'context.dcIp' || fid === 'dcIp' || fid === 'dc' || fid === 'nameserver') return pe.dc_ip || pe.target || '192.0.2.10';
+    if (af === 'target.value' || af === 'target.ip' || fid === 'target' || fid === 'host' || fid === 'rhost' || fid === 'server') return pe.target || '192.0.2.10';
+    if (af === 'context.lhost' || fid === 'lhost' || fid === 'listenerIp') return pe.lhost || '198.51.100.5';
+    if (af === 'context.lport' || fid === 'lport') return (OBOL.ports && OBOL.ports.DEFAULT_LPORT) || '443';
+    if (af === 'context.httpPort' || fid === 'listenPort') return (OBOL.ports && OBOL.ports.DEFAULT_HTTP_PORT) || '80';
+    if (af === 'context.domain' || af === 'context.adDomain' || fid === 'domain') return pe.domain || 'example.internal';
+    if (af === 'context.baseDn' || fid === 'baseDn') return pe.basedn || 'DC=example,DC=internal';
+    if (af === 'context.username' || fid === 'username' || fid === 'user') return pe.user || '<username>';
+    if (field && field.credentialKind === 'password') return pe.password || '<password>';
+    if (field && (field.credentialKind === 'ntlm' || field.credentialKind === 'netntlm')) return pe.nthash || '<nt-hash>';
+    if (fid === 'hashOrFile' || fid === 'hashFile') return pe.hashfile || 'loot/hashes.txt';
+    if (fid === 'wordlist') return '/usr/share/seclists/Discovery/Web-Content/raft-small-words.txt';
+    if (fid === 'output') return 'output.bin';
+    if (field && field.type === 'number') return '443';
+    return '<' + fid + '>';
+  }
+
   // compile(builder, values, context) -> a single shell-safe command string.
   // Throws when the builder is invalid or a required field is empty. Every non-raw value is
   // shell-quoted, so secrets and free text can never break out of their argument.
@@ -336,7 +490,9 @@
     var fieldsById = {};
     arr(builder.fields).forEach(function (f) { if (f && f.id) fieldsById[f.id] = f; });
     var q = quoterFor(builder.executionContext);
-    var parts = [q(commandExecutable(builder, resolved))];
+    var parts = [];
+    if (needsLocalSudo(builder, resolved)) parts.push('sudo');
+    parts.push(q(commandExecutable(builder, resolved)));
     arr(builder.command.tokens).forEach(function (token) {
       if (!conditionMatches(token.when, resolved)) return;
       if (token.field) {
@@ -366,6 +522,41 @@
     return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   }
 
+  // compilePreview(builder, values, context) -> { ok, cmd, missing, isPreviewFallback, usedPlaceholders }
+  // Uses PREVIEW_EXAMPLES placeholders when unbound or missing required fields so the operator still
+  // sees a concrete syntax-highlighted example command alongside the Unbound Example Preview badge.
+  function compilePreview(builder, values, context) {
+    var resolved = normalizeValues(builder, values, context);
+    var missing = validateRequired(builder, resolved);
+    if (!missing.length) {
+      try {
+        var cmd = compile(builder, resolved, context);
+        return { ok: true, cmd: cmd, missing: [], isPreviewFallback: Boolean(context && context.unbound), usedPlaceholders: false };
+      } catch (e) {
+        return { ok: false, cmd: '', err: e.message || String(e), missing: missing, isPreviewFallback: true, usedPlaceholders: false };
+      }
+    }
+    var previewVals = Object.assign({}, resolved);
+    arr(builder && builder.fields).forEach(function (field) {
+      if (!field) return;
+      if (field.visibleWhen && !conditionMatches(field.visibleWhen, previewVals)) return;
+      var req = field.required === true || (field.requiredWhen ? conditionMatches(field.requiredWhen, previewVals) : false);
+      if (!req) return;
+      var v = previewVals[field.id];
+      if (v === undefined || v === null || v === '') {
+        previewVals[field.id] = previewFallbackForField(field);
+      } else if (field.type === 'checkbox' && field.mustBeChecked === true && !truthy(v)) {
+        previewVals[field.id] = true;
+      }
+    });
+    try {
+      var exampleCmd = compile(builder, previewVals, context);
+      return { ok: false, cmd: exampleCmd, err: 'Missing required fields: ' + missing.join(', '), missing: missing, isPreviewFallback: true, usedPlaceholders: true };
+    } catch (e2) {
+      return { ok: false, cmd: '', err: e2.message || String(e2), missing: missing, isPreviewFallback: true, usedPlaceholders: false };
+    }
+  }
+
   OBOL.toolbuilder = {
     FIELD_TYPES: FIELD_TYPES,
     CREDENTIAL_KINDS: CREDENTIAL_KINDS,
@@ -381,5 +572,7 @@
     validateRequired: validateRequired,
     commandExecutable: commandExecutable,
     compile: compile,
+    compilePreview: compilePreview,
+    previewFallbackForField: previewFallbackForField
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

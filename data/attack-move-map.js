@@ -169,7 +169,7 @@
     'check-struts2': 'T1190', 'shellshock': 'T1190', 'text4shell': 'T1190',
     'heartbleed': 'T1190', 'heartbleed-memory-leak': 'T1190', 'java-rmi': 'T1190',
     'bluekeep': 'T1210', 'eternalblue': 'T1210', 'printnightmare': 'T1210', 'smbghost': 'T1210',
-    'freeswitch-esl': 'T1210', 'jdwp-debug': 'T1210', 'splunk-app-rce': 'T1210', 'wifi-mouse-rce': 'T1210',
+    'freeswitch-esl': 'T1210', 'jdwp-debug': 'T1210', 'splunk-app-rce': 'T1210', 'wifi-mouse-rce': 'T1210', 'mobile-mouse-rce': 'T1210',
     'nfs-to-foothold': 'T1210', 'gdbserver-remote-execution': 'T1190', 'unrealircd-backdoor': 'T1190',
     'vsftpd-backdoor': 'T1190', 'samba-usermap': 'T1210', 'samba-usermap-script-rce': 'T1210',
     'sireprat-iot-exec': 'T1190',
@@ -182,7 +182,7 @@
     'rsync-write-shell': 'T1098.004',
 
     // ── Linux Privilege Escalation, Loot & Persistence ────────────────────────────────────────
-    'linux-enum': 'T1082', 'pspy-monitor': 'T1057', 'linux-loot-hunt': 'T1552.001',
+    'linux-enum': 'T1082', 'linux-user-switch': 'T1078.003', 'pspy-monitor': 'T1057', 'linux-loot-hunt': 'T1552.001',
     'git-repo-forensics': 'T1552.001', 'linux-root-cred-harvest': 'T1003.008',
     'suid-gtfobins': 'T1548.001', 'nfs-squash': 'T1548.001', 'screen-suid-privesc': 'T1548.001',
     'sudo-abuse': 'T1548.003', 'linux-ld-preload': 'T1548.003', 'npm-package-privesc': 'T1548.003',
@@ -191,6 +191,7 @@
     'linux-shared-library-hijack': 'T1574.006',
     'cron-abuse': 'T1053.003', 'wildcard-injection': 'T1053.003', 'wildcard-symlink-privesc': 'T1053.003',
     'chkrootkit-local-privesc': 'T1053.003', 'systemd-timer-abuse': 'T1053.006',
+    'vestacp-local-privesc': 'T1548',
     'docker-socket': 'T1611', 'lxc-lxd-escape': 'T1611', 'lxd-container-privesc': 'T1611',
     'container-escape': 'T1611',
     'linux-kernel-exploit': 'T1068', 'baron-samedit': 'T1068', 'dirtycow': 'T1068',
@@ -262,6 +263,25 @@
     [/\bfind\s+\/\s+.*-perm\b/i, 'T1548.001'],
     [/\b(?:ipconfig|ifconfig|ip\s+(?:a|addr|route)|arp\s+-a|route\s+print)\b/i, 'T1016'],
   ];
+
+
+// === STAGE3B_ATTACK_MAP_START ===
+  var STAGE3B_MOVES = {
+    'seloaddriver-abuse': 'T1068',
+    'windows-custom-script-triage': 'T1059.001',
+    'windows-custom-binary-triage': 'T1082',
+    'doas-abuse': 'T1548.003',
+    'sudo-third-party-automation': 'T1548.003',
+    'custom-script-triage': 'T1059.004',
+    'linux-root-script-inspect': 'T1059.004',
+    'linux-custom-binary-triage': 'T1082'
+  };
+  for (var k3b in STAGE3B_MOVES) {
+    if (Object.prototype.hasOwnProperty.call(STAGE3B_MOVES, k3b) && !BY_MOVE[k3b]) {
+      BY_MOVE[k3b] = STAGE3B_MOVES[k3b];
+    }
+  }
+// === STAGE3B_ATTACK_MAP_END ===
 
   OBOL.ATTACK_MOVE = { byKind: BY_KIND, byMove: BY_MOVE, byCmd: BY_CMD };
   if (typeof module !== 'undefined' && module.exports) { module.exports = OBOL.ATTACK_MOVE; }

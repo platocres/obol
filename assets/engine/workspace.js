@@ -17,7 +17,7 @@
   var DEFAULT_BASE = '~/engagements';
 
   function slugify(s) {
-    return String(s || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'run';
+    return String(s || '').trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'run';
   }
   // Sanitize a working-directory path the operator typed/pasted. obol drops the path into generated
   // commands UNQUOTED (e.g. `-oN <root>/scans/…`), so a stray shell metacharacter - a `]`, or worse a
@@ -75,9 +75,11 @@
   var PROMPT_STAMP_ZSH = [
     '# obol: stamp each prompt with the UTC time + VPN IP (keeps your existing prompt).',
     'obol_stamp() {',
-    '  local dev ip',
+    '  local _obol_rc=$?',
+    '  local dev ip rc_tag=""',
+    '  (( _obol_rc != 0 )) && rc_tag=" [exit:${_obol_rc}]"',
     '  read -r dev ip <<< "$(ip -4 -o addr show 2>/dev/null | awk \'$2 ~ /^(tun|tap|wg)/ {split($4,a,\"/\"); print $2, a[1]; exit}\')"',
-    '  print -P "%F{244}[$(date -u \'+%Y-%m-%d %H:%M:%S UTC\')]${ip:+ [$dev:$ip]}%f"',
+    '  print -P "%F{244}[$(date -u \'+%Y-%m-%d %H:%M:%S UTC\')]${ip:+ [$dev:$ip]}${rc_tag}%f"',
     '}',
     'precmd_functions+=(obol_stamp)',
   ].join('\n');
@@ -89,9 +91,11 @@
     return [
       '# obol: stamp each prompt with the UTC time + ' + iface + ' IP (keeps your existing prompt).',
       'obol_stamp() {',
-      '  local ip',
+      '  local _obol_rc=$?',
+      '  local ip rc_tag=""',
+      '  (( _obol_rc != 0 )) && rc_tag=" [exit:${_obol_rc}]"',
       '  ip=$(ip -4 -o addr show ' + iface + ' 2>/dev/null | awk \'{split($4,a,"/"); print a[1]; exit}\')',
-      '  print -P "%F{244}[$(date -u \'+%Y-%m-%d %H:%M:%S UTC\')]${ip:+ [' + iface + ':$ip]}%f"',
+      '  print -P "%F{244}[$(date -u \'+%Y-%m-%d %H:%M:%S UTC\')]${ip:+ [' + iface + ':$ip]}${rc_tag}%f"',
       '}',
       'precmd_functions+=(obol_stamp)',
     ].join('\n');

@@ -34,6 +34,13 @@
     return a.target || (String(a.scope || '').indexOf('host:') === 0 ? String(a.scope).slice(5) : '');
   }
 
+  function activityTargets(a) {
+    if (!a) return [];
+    if (Array.isArray(a.targets) && a.targets.length) return a.targets;
+    var single = activityTarget(a);
+    return single ? [single] : [];
+  }
+
   // Build set of action_ids that appear on any target's causal Attack Path
   function causalActionSet(eng, targetFilter) {
     var set = {};
@@ -136,15 +143,16 @@
       if (ip && !seenTgt[ip]) { seenTgt[ip] = 1; targetList.push(ip); }
     });
     acts.forEach(function (a) {
-      var ip = activityTarget(a);
-      if (ip && !seenTgt[ip]) { seenTgt[ip] = 1; targetList.push(ip); }
+      activityTargets(a).forEach(function (ip) {
+        if (ip && !seenTgt[ip]) { seenTgt[ip] = 1; targetList.push(ip); }
+      });
     });
     if (_targetFilter !== 'all' && !seenTgt[_targetFilter]) _targetFilter = 'all';
 
     // Target-filtered slice
     var scopedActs = acts.filter(function (a) {
       if (_targetFilter === 'all') return true;
-      return activityTarget(a) === _targetFilter;
+      return activityTargets(a).indexOf(_targetFilter) >= 0;
     });
 
     // Compute Replay sets (Oldest -> Newest chronological order)
@@ -193,25 +201,33 @@
       var body = out
         ? '<details class="hl-out' + (isHtmlBody ? ' html-collapse' : '') + '"><summary>' + (isHtmlBody ? 'HTML response body - collapsed (' : 'output (') + lineCount + ' lines)</summary><pre class="hl-pre" tabindex="0"><code>' + esc(out) + '</code></pre></details>'
         : '';
-      var tgt = activityTarget(a);
+      var tgts = activityTargets(a);
+      var tgt = tgts[0] || '';
+      var tgtBadges = tgts.map(function (ip) {
+        return '<span class="pill hl-tgt">' + esc(ip) + '</span>';
+      }).join('');
       var stepBadge = _mode === 'replay'
         ? '<span class="hl-step-num">Step ' + (i + 1) + '</span>'
         : '';
       var reIpBadge = a.reIpFrom
         ? '<span class="hl-reip-badge" title="Original command before Re-IP: ' + U.attr(a.originalCommand || '') + '">Re-IP: ' + esc(a.reIpFrom) + ' &rarr; ' + esc(tgt || 'new IP') + '</span>'
         : (a.reLhostFrom ? '<span class="hl-reip-badge" title="Original command: ' + U.attr(a.originalCommand || '') + '">LHOST updated</span>' : '');
+      var rowOutcome = a.outcome ? Object.assign({}, a.outcome) : null;
+      if (rowOutcome && tgts.length > 1) {
+        rowOutcome.context = Object.assign({}, rowOutcome.context || {}, { target: tgts.join(', ') });
+      }
 
       return '<article class="hl-row' + (_mode === 'replay' ? ' hl-row-replay' : '') + '" data-hl="' + i + '">'
         + '<div class="hl-head">'
         + stepBadge
         + '<span class="hl-time">' + esc(when(a.at)) + '</span>'
-        + (tgt ? '<span class="pill hl-tgt">' + esc(tgt) + '</span>' : '')
+        + tgtBadges
         + (a.action_id ? '<span class="hl-move" title="move">' + esc(a.action_id) + '</span>' : '')
         + reIpBadge
         + '<button type="button" class="btn-copy hl-copy" data-copy="' + U.attr(a.command || cmd) + '" title="Copy command">copy</button>'
         + '</div>'
         + '<pre class="hl-cmd" tabindex="0"><code>' + esc(cmd) + '</code></pre>'
-        + (_mode === 'replay' ? '' : (a.outcome && OBOL.ingest ? OBOL.ingest.renderOutcome(a.outcome, { noPrompt: true }) : ''))
+        + (_mode === 'replay' ? '' : (rowOutcome && OBOL.ingest ? OBOL.ingest.renderOutcome(rowOutcome, { noPrompt: true }) : ''))
         + '<div class="hl-facts">' + chips + '</div>'
         + body
         + '</article>';
@@ -264,7 +280,7 @@
   function mounted(ctx) {
     var mount = ctx.mount.querySelector('.history-route') || ctx.mount;
     U.on(mount, 'click', '.btn-copy', function (e, t) {
-      U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(t.getAttribute('data-copy'), t).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     U.on(mount, 'click', '[data-hl-mode]', function (e, btn) {
       _mode = btn.getAttribute('data-hl-mode') || 'all';

@@ -1,5 +1,5 @@
 /*!
- * obol ui — graphview.js — pan / zoom / fit for an inline OBOL.graph SVG. Wraps the SVG in a fixed-height
+ * obol ui - graphview.js - pan / zoom / fit for an inline OBOL.graph SVG. Wraps the SVG in a fixed-height
  * viewport with a zoom toolbar; the SVG is moved with a CSS transform (translate + scale). Drag to pan,
  * scroll to zoom toward the cursor, +/−/fit buttons, double-click to fit. No dependencies.
  */

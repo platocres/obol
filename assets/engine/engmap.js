@@ -64,23 +64,30 @@
   }
 
   function serviceLabel(kind, value) {
+    if (kind === 'service.version') return '';
     if (REACHABLE_LABELS[kind]) return REACHABLE_LABELS[kind];
     var port = portOf(kind, value);
     if (port === 3268 || port === 3269) return PORT_LABELS[port];
-    var service = String((value && value.service) || '').toLowerCase();
-    if (service) return SERVICE_ALIASES[service] || titleCase(service);
+    var rawSvc = String((value && value.service) || '').toLowerCase().replace(/\?+$/, '');
+    if (rawSvc === 'hosts2-ns' && (port === 81 || (value && /apache|http|nginx|iis/i.test(value.version || '')))) rawSvc = 'http';
+    if (rawSvc === 'opsession-prxy' && (port === 3307 || (value && /mariadb|mysql/i.test(value.version || '')))) rawSvc = 'mysql';
+    if ((rawSvc === 'ppp' || rawSvc === 'nessus' || rawSvc === 'cgms') && (port === 3000 || port === 3001 || port === 3003) && value && /aerospike/i.test(value.version || '')) rawSvc = 'aerospike';
+    if (rawSvc === 'unisql' && port === 1978) rawSvc = 'wifi-mouse';
+    if (rawSvc) return SERVICE_ALIASES[rawSvc] || titleCase(rawSvc);
     if (port) return PORT_LABELS[port] || ('Port ' + port);
     if (kind && kind.indexOf('service.') === 0) {
-      var raw = kind.split('.').slice(1).join('.');
+      var raw = kind.split('.').slice(1).join('.').replace(/\?+$/, '');
+      if (raw === 'version') return '';
       return SERVICE_ALIASES[raw] || titleCase(raw);
     }
     return '';
   }
 
-  // One service row per distinct (label, port, proto) among a host's port:* / service.* / *.reachable facts.
+  // One service row per distinct port (or label when portless) among a host's port:* / service.* / *.reachable facts.
   function hostServices(factset) {
-    var seen = {}, out = [];
+    var byPort = {}, portless = {}, out = [];
     factset.facts.forEach(function (f) {
+      if (f.kind === 'service.version') return;
       if (!(f.kind.indexOf('port:') === 0 || f.kind.indexOf('service.') === 0 || REACHABLE_LABELS[f.kind])) return;
       if (f.state !== 'supported') return;
       var value = f.value || {};
@@ -88,12 +95,27 @@
       var proto = value.protocol || (port ? 'tcp' : '');
       var label = serviceLabel(f.kind, value);
       if (!label) return;
-      var key = label.toLowerCase() + '|' + port + '|' + proto;
-      if (seen[key]) return;
-      seen[key] = true;
       var row = { label: label, port: port, protocol: proto, kind: f.kind };
       if (value.version) row.version = value.version;
-      out.push(row);
+      if (port > 0) {
+        var pk = port + '|' + proto;
+        var prev = byPort[pk];
+        if (!prev || (!prev.version && row.version) || (/^Port \d+|^Hosts2|^Opsession|^Unisql|^Ppp|^Nessus|^Cgms/i.test(prev.label) && !/^Port \d+/i.test(row.label))) {
+          byPort[pk] = row;
+        }
+      } else {
+        var lk = label.toLowerCase();
+        if (!portless[lk]) portless[lk] = row;
+      }
+    });
+    var portedLabels = {};
+    Object.keys(byPort).forEach(function (pk) {
+      var r = byPort[pk];
+      portedLabels[r.label.toLowerCase()] = true;
+      out.push(r);
+    });
+    Object.keys(portless).forEach(function (lk) {
+      if (!portedLabels[lk]) out.push(portless[lk]);
     });
     out.sort(function (a, b) {
       return (a.port || 99999) - (b.port || 99999) || a.label.toLowerCase().localeCompare(b.label.toLowerCase());
@@ -131,7 +153,11 @@
     if (factset.has('foothold.windows') || factset.has('foothold.linux')
         || factset.has('access.shell') || factset.has('winrm.authenticated')
         || factset.has('foothold.webshell')) return 'foothold';
-    if (factset.has('credential.available') || factset.has('credential.plaintext') || factset.has('credential.candidate')) return 'credentialed';
+    if (factset.has('credential.validated')) return 'credentialed';
+    for (var ci = 0; ci < factset.facts.length; ci++) {
+      var cf = factset.facts[ci];
+      if (cf.state === 'supported' && /\.authenticated$/.test(cf.kind || '')) return 'credentialed';
+    }
     for (var i = 0; i < factset.facts.length; i++) {
       var f = factset.facts[i];
       if (f.state === 'supported' && f.kind.indexOf('target.') !== 0 && f.kind.indexOf('host.') !== 0) return 'enumerated';
@@ -361,8 +387,9 @@
         var proto = svc.protocol || '';
         var sid = nid('svc_' + host + '_' + svc.label + '_' + port + '_' + proto);
         var label = port ? (svc.label + ' ' + port) : svc.label;
+        var hostLbl = t.hostname || t.label || host;
         nodes.push({ id: sid, type: 'service', tier: 2, label: label,
-          meta: Object.assign({ host: host }, svc) });
+          meta: Object.assign({ host: host, hostLabel: hostLbl }, svc) });
         addEdge(tid, sid, 'exposes');
       });
 
@@ -507,7 +534,9 @@
       }
       var rx = (n.type === 'target' || n.type === 'domain') ? 8 : 6;
       var cx = m.cx;
-      var main = '<text x="' + cx + '" y="' + (m.y + (n.type === 'target' ? NH / 2 - 2 : NH / 2 + 4))
+      var multiTargets = (byTier[1] || []).length > 1;
+      var hasSub = n.type === 'target' || (n.type === 'service' && multiTargets && (meta.hostLabel || meta.host));
+      var main = '<text x="' + cx + '" y="' + (m.y + (hasSub ? NH / 2 - 2 : NH / 2 + 4))
         + '" text-anchor="middle" class="em-label" font-size="12">'
         + '<title>' + esc(n.label) + (meta.fqdn ? ' · ' + esc(meta.fqdn) : '') + '</title>'
         + esc(trunc(n.label)) + '</text>';
@@ -516,6 +545,9 @@
         var tag = (meta.dc ? 'DC · ' : '') + (meta.access || '');
         sub = '<text x="' + cx + '" y="' + (m.y + NH / 2 + 12) + '" text-anchor="middle" class="em-sub" font-size="9">'
           + esc(tag) + '</text>';
+      } else if (n.type === 'service' && multiTargets && (meta.hostLabel || meta.host)) {
+        sub = '<text x="' + cx + '" y="' + (m.y + NH / 2 + 12) + '" text-anchor="middle" class="em-sub" font-size="9">'
+          + esc(trunc(meta.hostLabel || meta.host, 20)) + '</text>';
       }
       return '<g class="' + cls + '" data-node-id="' + esc(n.id) + '"' + extra + '>'
         + '<rect x="' + m.x + '" y="' + m.y + '" width="' + NW + '" height="' + NH + '" rx="' + rx + '"/>'

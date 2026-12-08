@@ -29,23 +29,55 @@
       return subs.filter(function (v, i, a) { return a.indexOf(v) === i; });
     } catch (e) { return []; }
   }
-  function pivotCtx() {
+  function tunnelKindFor(transportId) {
+    if (transportId === 'chisel') return 'chisel';
+    if (transportId === 'ssh-dynamic') return 'socks';
+    return 'ligolo';
+  }
+  function targetFactsFor(tgt) {
+    try {
+      if (tgt && OBOL.store && typeof OBOL.store.factSetForTarget === 'function') return OBOL.store.factSetForTarget(tgt);
+      return OBOL.store.factSet();
+    } catch (e) { return { facts: [] }; }
+  }
+  function pivotCtx(transportOverride) {
+    var activeEng = OBOL.store.active() || null;
     var manual = OBOL.bind && OBOL.bind.isManual && OBOL.bind.isManual();
-    var p = (OBOL.store.active() || {}).params || {};
+    var p = (activeEng && activeEng.params) || {};
     var id = (OBOL.bind && OBOL.bind.effectiveIdentity) ? OBOL.bind.effectiveIdentity() : null;
     var subs = pivotSubnets();
-    var chosen = ((OBOL.store.active() || {}).ui || {}).pivotSubnet;
-    var chosenPort = ((OBOL.store.active() || {}).ui || {}).pivotPort;
-    var pivotHost = manual ? '' : (p.target || p.rhost || '');
+    var ui = (activeEng && activeEng.ui) || {};
+    var chosen = ui.pivotSubnet;
+    var chosenPort = ui.pivotPort;
+    var pivotHost = manual ? '' : (p.target || p.rhost || (activeEng && activeEng.activeTarget) || '');
     var sshUser = (id && id.user) || (manual ? '' : p.username) || (manual ? '' : 'user');
     var fk = factKinds();
+    var savedMode = transportOverride || ui.pivotTransport || 'auto';
+    var effectiveTransport = (savedMode === 'auto' && OBOL.pivotkit && OBOL.pivotkit.selectTransport)
+      ? OBOL.pivotkit.selectTransport(fk)
+      : savedMode;
+    var kind = tunnelKindFor(effectiveTransport);
+    var tFacts = targetFactsFor(pivotHost);
+    var resolvedRelay = OBOL.ports ? OBOL.ports.resolveTunnelPort(activeEng, kind, tFacts, pivotHost) : (kind === 'chisel' ? '8080' : (kind === 'socks' ? '1080' : '11601'));
+    var resolvedSocks = OBOL.ports ? OBOL.ports.resolveTunnelPort(activeEng, 'socks', tFacts, pivotHost) : '1080';
+    var resolvedStage = (OBOL.ports && OBOL.ports.resolveStagingPort) ? OBOL.ports.resolveStagingPort(activeEng, tFacts, { target: pivotHost, servesArsenal: true }).port : '80';
+    var finalPort = chosenPort || resolvedRelay;
+    var pEntries = (activeEng && activeEng.ports && activeEng.ports.entries) || {};
+    var portEntry = pEntries[String(finalPort)] || null;
+    var portProtectedConflict = Boolean(portEntry && portEntry.protected && portEntry.role !== 'pivot-tunnel' && portEntry.role !== 'Pivot Relay');
     var detOs = (OBOL.pivotkit && OBOL.pivotkit.detectTargetOs) ? OBOL.pivotkit.detectTargetOs(fk) : 'auto';
     return {
       lhost: p.lhost || '',
       pivotHost: pivotHost,
       sshUser: sshUser || (manual ? '' : 'user'),
       subnet: chosen || subs[0] || '',
-      port: chosenPort || '11601',
+      port: finalPort,
+      relayPort: finalPort,
+      resolvedRelay: resolvedRelay,
+      socksPort: resolvedSocks,
+      stagePort: resolvedStage,
+      portProtectedConflict: portProtectedConflict,
+      portOwnerLabel: portEntry ? (portEntry.label || portEntry.owner || portEntry.role || '') : '',
       os: detOs === 'windows' ? 'windows' : 'linux',
       detectedOs: detOs,
     };
@@ -112,22 +144,47 @@
       }).join('')
       + '<input type="text" class="bind-input pv-port-input" value="' + attr(c.port) + '" placeholder="11601" style="width:78px;" spellcheck="false" autocomplete="off" aria-label="Egress port">';
 
-      var overridesOpen = (cur !== 'auto') ? ' open' : '';
+      var overridesOpen = (cur !== 'auto' || c.portProtectedConflict) ? ' open' : '';
+      var protWarn = c.portProtectedConflict
+        ? '<div class="tb-warn">Port <code>:' + esc(c.port) + '</code> is locked as <strong>Protected</strong> in the Kali Port Ledger (' + esc(c.portOwnerLabel || 'active session') + '). Recommended free tunnel port: <code>:' + esc(c.resolvedRelay) + '</code>.</div>'
+        : '';
       var overridesHtml = '<details class="pv-overrides"' + overridesOpen + '>'
-        + '<summary class="pv-overrides-sum">Manual transport / port override <span>(' + esc(autoLabel) + ')</span></summary>'
+        + '<summary class="pv-overrides-sum">Manual transport / port override <span>(' + esc(autoLabel) + ' &middot; SOCKS :' + esc(c.socksPort) + ' &middot; HTTP :' + esc(c.stagePort) + ')</span></summary>'
         + '<div class="pv-overrides-body">'
+        + protWarn
         + '<div class="station-engines"><span class="tb-engines-lab">Transport</span>' + tchips + '</div>'
         + '<div class="bind-row"><span class="bind-lab">Preferred Port</span><div class="bind-chips">' + portChips + '</div></div>'
         + '</div></details>';
+
+      var ingestDrawer = '<details class="tb-ingest-drawer pv-ingest-drawer">'
+        + '<summary class="tb-ingest-sum">Paste Output -&gt; Ingest to Target</summary>'
+        + '<div class="tb-ingest-body">'
+        + '<textarea class="tb-input pv-ingest-text" rows="3" placeholder="Paste ip route, ipconfig, ligolo session output, or obol:fact:pivot_active line here..."></textarea>'
+        + '<div class="tb-ingest-actions">'
+        + '<button type="button" class="btn-primary pv-ingest-btn">Ingest to Target</button>'
+        + '<span class="tb-hint pv-ingest-receipt"></span>'
+        + '</div></div></details>';
+
+      var ligExtrasHtml = '';
+      if (effectiveId === 'ligolo' && PK.ligoloExtras) {
+        var lx = PK.ligoloExtras(c);
+        ligExtrasHtml = '<details class="pv-overrides"><summary class="pv-overrides-sum">Ligolo-ng Loopback (240.0.0.1/4) &amp; Double-Pivot</summary>'
+          + '<div class="pv-overrides-body"><div class="bind-row"><span class="bind-lab">Loopback</span><button type="button" class="bind-chip pv-sub" data-sub="240.0.0.1/4">240.0.0.1/4</button><code class="shk-pay-cmd">' + esc(lx.loopbackRouteCmd) + '</code></div>'
+          + lx.doublePivot.map(function (ln) { return '<div class="shk-pay"><div class="shk-pay-h"><span class="shk-pay-os linux">hop-2</span><button type="button" class="bind-chip pv-copy" data-copy="' + attr(ln) + '">copy</button></div><code class="shk-pay-cmd">' + esc(ln) + '</code></div>'; }).join('')
+          + '</div></details>';
+      }
 
       body.innerHTML = '<div class="shk">'
         + '<div class="bind-row"><span class="bind-lab">Internal Subnet</span><div class="bind-chips">' + subnetChips + '</div></div>'
         + '<div class="shk-actions">'
         + '<button type="button" class="btn-primary pv-dl">' + (cur === 'auto' ? 'Download Auto-Pivot (.sh)' : 'Download Local Half (.sh)') + '</button>'
-        + '<span class="tb-hint">LHOST <code>' + esc(c.lhost || 'auto-detect tun0') + '</code> &middot; via <code>' + esc(c.pivotHost || 'foothold') + '</code> &middot; Run in a dedicated terminal tab (cleans up on Ctrl-C).</span>'
+        + '<a class="bind-chip" href="#/workbench/pivot">Open Pivot Planner in Workbench -&gt;</a>'
+        + '<span class="tb-hint">LHOST <code>' + esc(c.lhost || 'auto-detect tun0') + '</code> &middot; via <code>' + esc(c.pivotHost || 'foothold') + '</code> &middot; SOCKS <code>:' + esc(c.socksPort) + '</code> &middot; Stage HTTP <code>:' + esc(c.stagePort) + '</code>.</span>'
         + '</div>'
         + ohRows
+        + ligExtrasHtml
         + overridesHtml
+        + ingestDrawer
         + '</div>';
     }
     function updateCommands() {
@@ -147,7 +204,14 @@
       }
     }
     draw();
-    U.on(body, 'click', '.tb-engine', function (e, t) { OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.pivotTransport = t.getAttribute('data-transport'); }, 'pivot-transport'); draw(); });
+    U.on(body, 'click', '.tb-engine', function (e, t) {
+      OBOL.store.update(function (eng) {
+        eng.ui = eng.ui || {};
+        eng.ui.pivotTransport = t.getAttribute('data-transport');
+        eng.ui.pivotPort = '';
+      }, 'pivot-transport');
+      draw();
+    });
     U.on(body, 'click', '.pv-sub', function (e, t) { OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.pivotSubnet = t.getAttribute('data-sub'); }, 'pivot-subnet'); draw(); });
     U.on(body, 'input', '.pv-subnet-input', function (e, t) {
       OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.pivotSubnet = t.value.trim(); }, 'pivot-subnet');
@@ -161,7 +225,42 @@
       OBOL.store.update(function (eng) { eng.ui = eng.ui || {}; eng.ui.pivotPort = t.value.trim(); }, 'pivot-port');
       updateCommands();
     });
-    U.on(body, 'click', '.pv-copy', function (e, t) { U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); }); });
+    U.on(body, 'click', '.pv-copy', function (e, t) {
+      var cmd = t.getAttribute('data-copy') || '';
+      var c = pivotCtx();
+      if (OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
+        OBOL.ingest.setLastCopied({ command: cmd, actionId: 'pivot-station', target: c.pivotHost || '', source: 'tools:pivot-station' });
+      }
+      U.copy(cmd, t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+    });
+    U.on(body, 'click', '.pv-ingest-btn', function () {
+      var ta = body.querySelector('.pv-ingest-text');
+      var rc = body.querySelector('.pv-ingest-receipt');
+      var txt = ta ? ta.value : '';
+      if (!txt || !txt.trim()) { U.toast('Paste terminal output first.', 'err'); return; }
+      var c = pivotCtx();
+      var runIngest = function () {
+        var res = OBOL.ingest.run({
+          text: txt,
+          command: (OBOL.ingest.getLastCopied && OBOL.ingest.getLastCopied().command) || '',
+          actionId: 'pivot-station',
+          scope: c.pivotHost ? ('host:' + c.pivotHost) : '',
+          source: 'tools:pivot-station'
+        });
+        var n = (res && res.newFacts) ? res.newFacts.length : 0;
+        var summary = n > 0
+          ? ('Minted ' + n + ' new fact' + (n === 1 ? '' : 's') + (c.pivotHost ? (' on ' + c.pivotHost) : '') + ': ' + res.newFacts.slice(0, 4).map(function (f) { return f.kind; }).join(', '))
+          : 'Output recorded in Evidence (0 net-new facts).';
+        if (rc) rc.textContent = summary;
+        if (ta) ta.value = '';
+        U.toast(summary);
+      };
+      if (OBOL.ingest && typeof OBOL.ingest.ensureParsers === 'function') {
+        OBOL.ingest.ensureParsers().then(runIngest);
+      } else if (OBOL.ingest && typeof OBOL.ingest.run === 'function') {
+        runIngest();
+      }
+    });
     U.on(body, 'click', '.pv-dl', function () {
       var c = pivotCtx();
       var fk = factKinds();

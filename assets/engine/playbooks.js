@@ -1,7 +1,7 @@
 /*!
- * obol engine — playbooks.js
+ * obol engine - playbooks.js
  * Playbooks: named, ordered sequences of pack actions expressed as data. A playbook is NOT a
- * second engine — each step names an existing pack Action by id, so it inherits that action's
+ * second engine - each step names an existing pack Action by id, so it inherits that action's
  * fact-gating, command variants and attribution. This module only lets the operator read a
  * runbook and resolve its steps back to the real Actions; the *ordering* is the composition.
  *
@@ -38,7 +38,7 @@
 
   // Resolve every step to its pack Action, preserving order. Each entry keeps the step's own
   // fields (label/action_id/cmd/args_extra/require_approval/note) plus `.action` (the resolved
-  // Action, or null if a pack no longer ships it — surfaced, never silently dropped).
+  // Action, or null if a pack no longer ships it - surfaced, never silently dropped).
   function resolveSteps(pb, pack) {
     pack = packOf(pack);
     var steps = (pb && pb.steps) || [];
@@ -55,7 +55,7 @@
     });
   }
 
-  // The playbooks whose FIRST resolvable step's action is eligible on the given FactSet — a
+  // The playbooks whose FIRST resolvable step's action is eligible on the given FactSet - a
   // "what runbooks apply right now" projection. Nothing runs; read-only.
   function applicable(factSet, pack) {
     pack = packOf(pack);

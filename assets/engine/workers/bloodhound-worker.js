@@ -1,13 +1,13 @@
 /*!
- * obol engine — workers/bloodhound-worker.js
+ * obol engine - workers/bloodhound-worker.js
  * Runs the BloodHound ingest + analysis OFF the main thread. SharpHound exports can be large
  * (tens of MB of JSON), and unzipping + the bounded owned→DA DFS would jank the UI on the main
  * thread; this Worker does the heavy lifting and posts the finished summary/view/facts back.
  *
- * DEGRADATION CONTRACT (important — the caller, not this file, handles the fallback):
- *   The page should FIRST try to construct this Worker. If Workers are unavailable — the classic
+ * DEGRADATION CONTRACT (important - the caller, not this file, handles the fallback):
+ *   The page should FIRST try to construct this Worker. If Workers are unavailable - the classic
  *   case is opening the site from file:// where `new Worker(url)` throws a SecurityError, but also
- *   any environment that blocks Workers — the caller catches that and runs the SAME engine on the
+ *   any environment that blocks Workers - the caller catches that and runs the SAME engine on the
  *   main thread directly:
  *
  *       // main thread fallback (no worker):
@@ -19,7 +19,7 @@
  *       //     OBOL.bloodhound.dropGraph(summary); // before persisting
  *       //   });
  *
- *   The results are identical either way — this Worker is a pure performance wrapper around
+ *   The results are identical either way - this Worker is a pure performance wrapper around
  *   OBOL.bloodhound, adding no behavior of its own.
  *
  * PROTOCOL:
@@ -39,9 +39,9 @@
 /* global importScripts, OBOL */
 try {
   importScripts(
-    '../facts.js',            // assets/engine/facts.js — OBOL.facts (must load first)
-    '../../jszip.min.js',     // assets/jszip.min.js — the JSZip global, for .zip uploads
-    '../bloodhound.js'        // assets/engine/bloodhound.js — OBOL.bloodhound
+    '../facts.js',            // assets/engine/facts.js - OBOL.facts (must load first)
+    '../../jszip.min.js',     // assets/jszip.min.js - the JSZip global, for .zip uploads
+    '../bloodhound.js'        // assets/engine/bloodhound.js - OBOL.bloodhound
   );
 } catch (e) {
   // If importScripts fails, every message will error out with this reason (surfaced to the caller,

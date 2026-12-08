@@ -76,7 +76,7 @@
     refs.forEach(function (k) {
       var val = ctx[k];
       if (val === undefined || val === null || val === '') return;
-      if (String(val).charAt(0) === '<') return; // placeholder like <target> — leave unset
+      if (String(val).charAt(0) === '<') return; // placeholder like <target> - leave unset
       pre.push(shVar(k) + '=' + OBOL.command.shellQuote(String(val)));
     });
     if (pre.length) {
@@ -162,7 +162,7 @@
   function render(ctx) {
     var eng = OBOL.store.active();
     var facts = OBOL.store.factSet();
-    var opts = { params: (eng && eng.params) || {}, profile: (eng && eng.profile) || {}, workspace: OBOL.workspace.tokens(eng) };
+    var opts = { params: (eng && eng.params) || {}, profile: (eng && eng.profile) || {}, workspace: OBOL.workspace.tokens(eng), previewMode: !eng };
 
     var all = OBOL.playbooks.list();
     var applicable = OBOL.playbooks.applicable(facts);
@@ -201,7 +201,7 @@
     var mount = ctx.mount;
 
     U.on(mount, 'click', '.btn-copy', function (e, t) {
-      U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(t.getAttribute('data-copy'), t).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     U.on(mount, 'click', '.btn-export', function (e, t) {

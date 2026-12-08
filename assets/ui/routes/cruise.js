@@ -789,7 +789,7 @@
       var text = el.getAttribute('data-copy') || '';
       if (el.getAttribute('data-copy-action') && OBOL.ingest) OBOL.ingest.setLastCopied({ command: text, actionId: el.getAttribute('data-copy-action'),
         target: ((OBOL.store.active() || {}).params || {}).target || '', executionLocus: el.getAttribute('data-copy-locus') || 'remote' });
-      U.copy(text).then(function (ok) { U.toast(ok ? 'Copied to clipboard' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(text, el).then(function (ok) { U.toast(ok ? 'Copied to clipboard' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     U.on(mount, 'click', '.cr-dl-stage', function (e, el) {

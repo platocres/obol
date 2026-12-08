@@ -73,35 +73,69 @@
     if (!eng) return null;
     return {
       id: eng.id || "",
+      name: eng.name || "",
+      activeTarget: eng.activeTarget || "",
+      scope: eng.scope || [],
+      profile: eng.profile || {},
       params: eng.params || {},
       targets: eng.targets || [],
       facts: eng.facts || [],
       credentials: eng.credentials || [],
       contextSelections: eng.contextSelections || {},
       checklist: eng.checklist || {},
-      ui: { prepDone: (eng.ui && eng.ui.prepDone) || {} },
+      ports: eng.ports || null,
+      bloodhound: eng.bloodhound ? { loaded: true, domain: eng.bloodhound.domain || "" } : null,
+      ui: Object.assign({}, eng.ui || {}),
       activities: (eng.activities || []).map(function (a) {
         if (!a) return null;
+        var rawOut = a.stdout || a.output || a.sample || "";
+        if (typeof rawOut === "string" && rawOut.length > 65536) {
+          rawOut = rawOut.slice(0, 32768) + "\n...\n" + rawOut.slice(-32768);
+        }
         return {
           at: a.at,
+          created_at: a.created_at,
+          epoch: a.epoch,
+          addedCount: a.addedCount,
+          source: a.source,
+          targets: a.targets,
           command: a.command,
           dispatch: a.dispatch,
           sequenceCommands: a.sequenceCommands,
           target: a.target,
           scope: a.scope,
           action_id: a.action_id,
+          actionId: a.actionId || a.action_id,
+          tool: a.tool,
           produced: a.produced,
           outcome: a.outcome,
+          outcomeKind: a.outcomeKind,
+          blockers: a.blockers,
+          stdout: rawOut,
           context: a.context
         };
       }).filter(Boolean)
     };
   }
 
-  // -- 1. Minimal string helpers for ingest.js + OBOL.parsers Cloud Bridge -------------------
+  // -- 1. Minimal string helpers for ingest.js, pack.js, store.js + OBOL.parsers Cloud Bridge --
+  var _WIN_ADM_ERR_RE = /\b(?:Access is denied|Access to the path\b[^\r\n]*\bis denied|is not recognized as|CommandNotFoundException|The term\s+['"][^'"]+['"]\s+is not recognized|System error\s+(?:5|1317|1387|2221|2224)|The user name could not be found\.?|The operation did not complete successfully|CreateNamedPipe\s*(?:\([^)]*\))?\s*failed|ImpersonateNamedPipeClient\s*(?:\([^)]*\))?\s*failed|(?:ConnectNamedPipe|WaitForSingleObject|OpenThreadToken|RpcOpenPrinter)\s*\([^)]*\)\s*failed|CreateProcess(?:WithTokenW|AsUser\w*)\s*\(?\)?\s*(?:\[\-\]|failed|error)|Cannot\s+create\s+(?:process|named pipe)\b|Named pipe wait timed out|bad\s+stub\s+data|the handle is invalid|CoGetInstanceFromIStorage|RpcServerRegisterIf[^\r\n]*failed|Operation failed or timed out)\b|\[-\]\s*(?:Operation failed|[^\r\n]*\b(?:failed|timed out|error)\b)/i;
+  var _GEN_HOST_RE = /^(?:localhost|ip6-localhost|kali|parrot|pentoo|blackarch|commando|exegol|slingshot|attacker|pwnbox|workgroup|mshome|oscp|unknown|none|null)$/i;
+  var _OFFSEC_SLUG_RE = /^lab-(?:[a-z0-9]+-)+\d+-(?:ubuntu|debian|kali|centos|fedora|rhel|rocky|alma|almalinux|alpine|arch|suse|opensuse|freebsd|openbsd|win|windows)[a-z0-9._-]*-([a-z][a-z0-9_-]*?)(?:-\d+)+$/i;
+  var _SSL_SINGLE_RE = /^(?:localhost|localdomain|example|invalid|test|domain|server|workgroup|unknown|none|default|admin|root|user|www|web|http|https|ssl|tls|cert|ca|mail|smtp|ftp|ssh|rdp|winrm|ldap|ldaps|smb|sql|mssql|mysql|postgres|postgresql|oracle|jenkins|gitlab|grafana|kibana|docker|kubernetes|traefik|nginx|apache|httpd|iis|tomcat|wildfly|jboss|splunk|splunkserverdefaultcert|freeswitch|proxmox|truenas|synology|qnap|pfsense|opnsense|fortinet|plesk|cpanel|cloudbase-init|minikube|htb|local|internal|ubuntu|debian|kali|centos|fedora|redhat|windows|wmsvc|sharepoint|common|snakeoil)$/i;
+  var _SSL_MULTI_RE = /(?:^|\.)(?:localhost|ip6-localhost|localdomain|in-addr\.arpa|ip6\.arpa|invalid|test|minikube\.internal|traefik\.default|kubernetes\.default(?:\.svc(?:\.cluster\.local)?)?|example\.(?:com|org|net|edu)|letsencrypt\.org|digicert\.com|sectigo\.com|comodoca\.com|godaddy\.com|globalsign\.com|cloudflare\.com|amazonaws\.com|cloudfront\.net|aka(?:mai|maiedge)\.net|windows\.net|office\.com|microsoft\.com|entrust\.net|verisign\.com|identrust\.com|google(?:trustservices)?\.com|apple\.com|ubuntu\.com|debian\.org|kali\.org)$/i;
+  var _NMAP_FLAG_ARGS_RE = /^-(?:p|oN|oX|oG|oA|iL|S|e|D|g|b|PS|PA|PU|PY|PO|--source-port|--datadir|--stylesheet|--min-rate|--max-rate|--min-parallelism|--max-parallelism|--min-hostgroup|--max-hostgroup|--max-retries|--host-timeout|--scan-delay|--max-scan-delay|--top-ports|--port-ratio|--script|--script-args|--script-args-file|--exclude|--excludefile)$/i;
   OBOL._parserCommon = OBOL._parserCommon || {
+    _SUID_INTERESTING: /^(?:bash|sh|dash|zsh|ksh|csh|tcsh|ash|python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node|nodejs|lua[0-9.]*|find|vim|vi|nvim|nano|emacs|ed|less|more|man|awk|gawk|mawk|nawk|sed|tar|zip|unzip|gzip|bzip2|xz|7z|cp|mv|dd|cat|head|tail|tee|cut|sort|uniq|base64|xxd|od|strings|readelf|file|grep|egrep|fgrep|rsync|scp|sftp|ftp|curl|wget|nc|netcat|ncat|socat|openssl|ssh-keygen|git|gdb|strace|ltrace|tcpdump|nmap|docker|lxc|lxd|kubectl|systemctl|journalctl|service|env|time|timeout|watch|xargs|stdbuf|setarch|ionice|nice|taskset|flock|chroot|unshare|nsenter|capsh|pkexec|doas|screen(?:-[0-9.]+)?|tmux|exim4?|sendmail|aria2c|restic|borg|kopia|rclone)$/i,
     _normalize_cr: function (s) {
       return String(s || "").replace(/\r+\n/g, "\n").replace(/^[^\n]*\r(?!\n)/gm, "");
+    },
+    _normalize_utf16_text: function (text) {
+      var s = String(text == null ? "" : text);
+      if (!s) return "";
+      if (s.indexOf("\uFEFF") >= 0) s = s.replace(/\uFEFF/g, "");
+      if (s.indexOf("\x00") >= 0) s = s.replace(/\x00/g, "");
+      return s;
     },
     _strip_proxychains: function (s) {
       var str = String(s || "");
@@ -121,6 +155,40 @@
         usr = domUser.slice(idx + 1);
       }
       return [dom, usr, sec];
+    },
+    _clean_target_hostname: function (rawHost) {
+      var raw = String(rawHost || "").trim().replace(/^['"\[\s]+|['"\]\s.]+$/g, "");
+      if (!raw || raw.length > 96) return null;
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(raw) || raw.indexOf(":") >= 0 || raw.indexOf("/") >= 0 || raw.indexOf("\\") >= 0) return null;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(raw)) return null;
+      var shortRaw = raw.split(".")[0];
+      if (!shortRaw || _GEN_HOST_RE.test(shortRaw)) return null;
+      var offM = _OFFSEC_SLUG_RE.exec(shortRaw);
+      if (offM && offM[1] && !_GEN_HOST_RE.test(offM[1])) return { name: offM[1].toLowerCase(), raw: raw };
+      return { name: shortRaw, raw: raw };
+    },
+    _isPoisonSslCertHost: function (rawHost, openSvcTokens) {
+      var raw = String(rawHost || "").trim();
+      if (!raw || /[\s(),@_]/.test(raw)) return true;
+      var noWild = raw.replace(/^\*\./, "");
+      if (/^[^.]+\.$/.test(noWild)) return true;
+      var cand = noWild.replace(/\.$/, "").toLowerCase();
+      if (!cand || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(cand) || /^\d+(?:\.\d+)+$/.test(cand) || cand.indexOf(":") >= 0) return true;
+      if (cand.indexOf(".") < 0) {
+        if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(cand) || _SSL_SINGLE_RE.test(cand)) return true;
+        if (openSvcTokens && openSvcTokens[cand]) return true;
+        return false;
+      }
+      if (_SSL_MULTI_RE.test(cand)) return true;
+      if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(cand)) return true;
+      return !/\.[a-z][a-z0-9-]{1,}$/.test(cand);
+    },
+    _has_win_admin_stage_failure: function (text) {
+      var clean = String(text || "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "");
+      var stripped = clean.replace(/\b(?:Write-Output|echo)[ \t]+['"]?OBOL_LOCAL_ADMIN_FAILED['"]?/gi, "").replace(/['"]OBOL_LOCAL_ADMIN_FAILED['"]/gi, "");
+      if (_WIN_ADM_ERR_RE.test(clean) || /^[ \t]*OBOL_LOCAL_ADMIN_FAILED[ \t]*$/im.test(stripped)) return true;
+      if (/FullyQualifiedErrorId\s*:\s*NativeCommandError|\bRemoteException\b|\+\s*CategoryInfo\s*:\s*NotSpecified:/i.test(clean) && !/\[\+\]\s*CreateProcess(?:WithTokenW|AsUser\w*)\s*(?:\(\))?\s*OK\b/i.test(clean)) return true;
+      return false;
     }
   };
 
@@ -182,6 +250,26 @@
     analyzeTerminal: function (text, opts) {
       var cleanOpts = serializeParseOpts(opts || {});
       return callWorker({ op: "parse", analyzeTerminal: true, text: String(text || ""), opts: cleanOpts });
+    },
+    _extract_nmap_cmd_targets: function (rawCmd) {
+      var s = String(rawCmd || "");
+      if (!/\bnmap\b/i.test(s)) return [];
+      var toks = s.trim().split(/\s+/).filter(Boolean), out = [], seen = {}, inNmap = false;
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i].replace(/^['"]+|['";]+$/g, "");
+        if (!t || /^(?:sudo|proxychains4?|time)$/i.test(t)) continue;
+        if (/^(?:\/usr\/bin\/)?nmap$/i.test(t)) { inNmap = true; continue; }
+        if (!inNmap) continue;
+        if (_NMAP_FLAG_ARGS_RE.test(t)) { i++; continue; }
+        if (t.charAt(0) === "-") continue;
+        if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(t)) {
+          var octs = t.split(".").map(Number);
+          if (octs.every(function (n) { return n >= 0 && n <= 255; }) && t !== "0.0.0.0" && t !== "255.255.255.255" && t !== "127.0.0.1") {
+            if (!seen[t]) { seen[t] = true; out.push(t); }
+          }
+        }
+      }
+      return out;
     }
   };
   OBOL.parsers.parse_action_output = OBOL.parsers.parseActionOutput;
@@ -204,14 +292,47 @@
     }, extra || {});
     if (rc) {
       payload.eng = serializeEngSnapshot(rc.engagement);
+      if (Array.isArray(rc.allScopedFacts) && rc.allScopedFacts.length) {
+        payload.allScopedFacts = rc.allScopedFacts;
+      }
+      var isExplicitSel = rc.selectionSource === "explicit" || rc.selectionSource === "session-pin";
       payload.resolveOpts = {
         target: rc.target || "",
         locus: rc.locus || "overview",
-        credentialId: rc.credentialId,
-        params: rc.params || {}
+        params: (rc.engagement && rc.engagement.params) ? rc.engagement.params : (rc.params || {})
       };
+      if (isExplicitSel) {
+        payload.resolveOpts.credentialId = rc.credentialId;
+      }
     } else if (OBOL.store && OBOL.store.active && OBOL.store.active()) {
       payload.eng = serializeEngSnapshot(OBOL.store.active());
+    }
+    var refEng = (rc && rc.engagement) || (OBOL.store && OBOL.store.active && OBOL.store.active()) || null;
+    if (refEng && Array.isArray(refEng.targets) && refEng.targets.length && OBOL.store && typeof OBOL.store.factSetForTarget === "function") {
+      var engFactsArr = Array.isArray(refEng.facts) ? refEng.facts : [];
+      var factIdxMap = typeof Map === "function" ? new Map() : null;
+      for (var efi = 0; efi < engFactsArr.length; efi++) {
+        if (factIdxMap && engFactsArr[efi]) factIdxMap.set(engFactsArr[efi], efi);
+      }
+      var targetRefs = Object.create(null);
+      for (var eti = 0; eti < refEng.targets.length; eti++) {
+        var et = refEng.targets[eti];
+        var eIp = et && (et.ip || et.id);
+        if (!eIp) continue;
+        var tFs = OBOL.store.factSetForTarget(eIp);
+        var tArr = (tFs && Array.isArray(tFs.facts)) ? tFs.facts : [];
+        targetRefs[eIp] = tArr.map(function (tf) {
+          if (!tf) return null;
+          if (factIdxMap && factIdxMap.has(tf)) return factIdxMap.get(tf);
+          if (tf.id) {
+            for (var fi2 = 0; fi2 < engFactsArr.length; fi2++) {
+              if (engFactsArr[fi2] && engFactsArr[fi2].id === tf.id && engFactsArr[fi2].scope === tf.scope) return fi2;
+            }
+          }
+          return tf;
+        }).filter(function (x) { return x !== null; });
+      }
+      payload.targetFactRefs = targetRefs;
     }
     return payload;
   }
@@ -326,6 +447,10 @@
     assess: function (factset) {
       var res = getFindingsBundle(factset);
       return (res && res.findings) || [];
+    },
+    narratives: function (factset, domain) {
+      var res = getFindingsBundle(factset, { domain: domain || "" });
+      return (res && res.narratives) || [];
     }
   };
 
@@ -509,6 +634,67 @@
       return b;
     });
   }
+  function restoreScreenshotBytesInText(str) {
+    var out = String(str || "");
+    for (var tok in _localShotMap) {
+      if (Object.prototype.hasOwnProperty.call(_localShotMap, tok) && out.indexOf(tok) >= 0) {
+        out = out.split(tok).join(_localShotMap[tok]);
+      }
+    }
+    return out;
+  }
+
+  function isRestrictedMsfActivity(actRow) {
+    if (!actRow) return false;
+    var cmd = String(actRow.command || "");
+    var out = String(actRow.stdout || "");
+    var combined = cmd + "\n" + out;
+    if (/^\s*msfvenom\b/i.test(cmd) && !/\bmsfconsole\b/i.test(cmd)) return false;
+    var modMatches = combined.match(/\b(?:use\s+)?((?:exploit|auxiliary|post)\/[a-z0-9_\/-]+)/gi) || [];
+    var nonHandler = modMatches.filter(function (m) { return m.replace(/^use\s+/i, "").toLowerCase() !== "exploit/multi/handler"; });
+    if (nonHandler.length > 0) return true;
+    if (/\bexploit\/multi\/handler\b/i.test(combined) && !/\b(?:meterpreter\s*>|run\s+post\/|load\s+kiwi|hashdump|getsystem)\b/i.test(combined)) return false;
+    if (/\bmeterpreter\b/i.test(combined) && !/\bmsfvenom\b[^\n]*meterpreter/i.test(cmd)) return true;
+    return /\bmsfconsole\b/i.test(cmd);
+  }
+  function scanRestrictedTools(activities) {
+    var msfTargets = [], seenMsf = {}, sqlmapRows = [];
+    (activities || []).forEach(function (actRow) {
+      if (!actRow) return;
+      var cmd = String(actRow.command || "");
+      if (/\bsqlmap\b/i.test(cmd)) sqlmapRows.push(actRow);
+      if (isRestrictedMsfActivity(actRow)) {
+        var tgt = String(actRow.target || "").trim();
+        if (!tgt) {
+          var rhostM = ((actRow.command || "") + "\n" + (actRow.stdout || "")).match(/\bRHOSTS?\s*(?:=>|=|\s)\s*(\d{1,3}(?:\.\d{1,3}){3})\b/i);
+          if (rhostM) tgt = rhostM[1];
+        }
+        if (tgt && !seenMsf[tgt]) { seenMsf[tgt] = 1; msfTargets.push(tgt); }
+      }
+    });
+    return { msfTargets: msfTargets, sqlmapRows: sqlmapRows };
+  }
+  function tableColWidths(headers) {
+    var hdrs = (headers || []).map(function (h) { return String(h || "").trim().toLowerCase(); });
+    var n = hdrs.length;
+    if (!n) return [];
+    if (n === 8 && hdrs[0] === "target" && hdrs[4] === "local.txt") return [17, 13, 19, 13, 8, 8, 13, 9];
+    if (n === 6 && hdrs[0] === "target" && hdrs[5] === "flags captured") return [10, 20, 12, 22, 21, 15];
+    if (n === 5 && hdrs[0] === "finding" && hdrs[1] === "severity") return [21, 10, 14, 24, 31];
+    if (n === 4 && hdrs[0].indexOf("principal") >= 0) return [26, 22, 29, 23];
+    if (n === 5 && hdrs[0] === "host" && hdrs[1] === "objective") return [19, 13, 23, 27, 18];
+    if (n === 5 && hdrs[0] === "target" && hdrs[1] === "operating system") return [18, 18, 24, 18, 22];
+    if (n === 4 && hdrs[0] === "severity" && hdrs[1] === "observation") return [11, 25, 24, 40];
+    if (n === 4 && hdrs[0] === "#" && hdrs[3] === "command") return [7, 25, 16, 52];
+    if (n === 3 && hdrs[0] === "tool" && hdrs[1] === "command") return [17, 69, 14];
+    if (n === 3 && hdrs[1] === "local.txt" && hdrs[2] === "proof.txt") return [32, 34, 34];
+    if (n === 3 && hdrs[0] === "path" && hdrs[1] === "state") return [36, 16, 48];
+    if (n === 2 && hdrs[0] === "server ip address") return [26, 74];
+    if (n === 2 && hdrs[0] === "severity" && hdrs[1] === "count") return [50, 50];
+    var base = Math.floor(100 / n), rem = 100 - base * n, out = [];
+    for (var i = 0; i < n; i++) out.push(base + (i === n - 1 ? rem : 0));
+    return out;
+  }
 
   function serializeReportOpts(opts) {
     opts = opts || {};
@@ -517,21 +703,47 @@
     return {
       facts: factsArr,
       activities: (opts.activities || []).map(function (a) {
-        return a ? { at: a.at, command: a.command, dispatch: a.dispatch, tool: a.tool, target: a.target, scope: a.scope, action_id: a.action_id, produced: a.produced, stdout: a.stdout } : null;
+        return a ? {
+          at: a.at,
+          command: a.command,
+          dispatch: a.dispatch,
+          tool: a.tool,
+          target: a.target,
+          host: a.host,
+          scope: a.scope,
+          status: a.status,
+          action_id: a.action_id || a.actionId,
+          actionId: a.actionId || a.action_id,
+          move_id: a.move_id,
+          phase: a.phase,
+          report: a.report,
+          targets: a.targets,
+          produced: a.produced,
+          minted_facts: a.minted_facts,
+          facts: a.facts,
+          outcome: a.outcome,
+          outcomeKind: a.outcomeKind,
+          blockers: a.blockers,
+          stdout: a.stdout
+        } : null;
       }).filter(Boolean),
       targets: opts.targets || [],
+      credentials: opts.credentials || [],
       profile: opts.profile || {},
+      platform: opts.platform || "",
       candidate: opts.candidate || "",
       osid: opts.osid || "",
       client: opts.client || "",
       engagement: opts.engagement || "",
       name: opts.name || opts.engagement || "",
       assessor: opts.assessor || "",
+      execSummary: opts.execSummary || "",
       dates: opts.dates || {},
       scope: opts.scope || [],
       includeSecrets: !!opts.includeSecrets,
       hideUnreached: !!opts.hideUnreached,
-      hostNotes: opts.hostNotes || {},
+      notes: opts.notes || opts.hostNotes || {},
+      hostNotes: opts.hostNotes || opts.notes || {},
       screenshots: stripScreenshotBytes(opts.screenshots || []),
       workspace: opts.workspace || null,
       engId: opts.engId || "",
@@ -621,10 +833,18 @@
     },
     toMarkdown: function (blocks) {
       if (blocks && blocks._bundle && typeof blocks._bundle.markdown === "string") {
-        return blocks._bundle.markdown;
+        return restoreScreenshotBytesInText(blocks._bundle.markdown);
       }
       return "";
     },
+    activeFindingsForProfile: function (ctx, profileObj) {
+      if (ctx && ctx._bundle && ctx._bundle.activeFindings) return ctx._bundle.activeFindings;
+      var id = typeof profileObj === "string" ? profileObj : ((profileObj && profileObj.id) || "oscp");
+      var bundle = fetchReportBundle(id, ctx, false);
+      return (bundle && bundle.activeFindings) || { total: 0, counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, isExamOnly: false };
+    },
+    scanRestrictedTools: scanRestrictedTools,
+    tableColWidths: tableColWidths,
     toHtml: toHtml,
     htmlDocument: htmlDocument,
     docxFiles: function (blocks) {
@@ -646,8 +866,15 @@
       }, false);
       return (bundle && bundle.autoDraft && host && bundle.autoDraft[host] && bundle.autoDraft[host].summary) || "";
     },
-    describeCommandStep: function (ev, hostLabel) {
-      return String(ev || "");
+    describeCommandStep: function (ev) {
+      var s = String(ev || "");
+      var activeEng = (OBOL.store && OBOL.store.active && OBOL.store.active()) || {};
+      var bundle = fetchReportBundle((activeEng.ui && activeEng.ui.reportProfile) || "oscp", {
+        factset: OBOL.store && OBOL.store.factSet ? OBOL.store.factSet() : [],
+        activities: activeEng.activities || [],
+        targets: activeEng.targets || []
+      }, false);
+      return (bundle && bundle.autoDraftSteps && bundle.autoDraftSteps[s]) || s;
     }
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

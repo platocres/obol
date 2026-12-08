@@ -239,6 +239,12 @@
     "rootFlag": true,
     "domain": null
   },
+  "p9099": {
+    "foothold": true,
+    "userFlag": true,
+    "rootFlag": true,
+    "domain": null
+  },
   "p3000": {
     "foothold": true,
     "userFlag": true,

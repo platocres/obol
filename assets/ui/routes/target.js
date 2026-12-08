@@ -11,6 +11,8 @@
   function esc(s) { return U.esc(s); }
 
   var ACCESS = {
+    pivot_blocked: { label: 'Behind Pivot (0p)', cls: 'a-disc' },
+    scan_retry: { label: '0p · Retry Scan', cls: 'a-disc' },
     discovered: { label: 'Discovered', cls: 'a-disc' },
     enumerated: { label: 'Enumerated', cls: 'a-enum' },
     credentialed: { label: 'Credentialed', cls: 'a-cred' },
@@ -21,10 +23,34 @@
   function accessLevel(f) {
     if (f.has('access.system') || f.has('access.admin') || f.has('access.root') || f.has('access.admin_shell') || f.has('ad.domain_admin') || f.has('loot.ntds')) return 'privileged';
     if (f.has('foothold.windows') || f.has('foothold.linux') || f.has('access.shell') || f.has('winrm.authenticated') || f.has('foothold.webshell') || f.has('access.desktop')) return 'foothold';
-    if (f.has('credential.available') || f.has('credential.plaintext') || f.has('credential.ntlm_hash') || f.has('credential.candidate')
-      || f.has('smb.authenticated') || f.has('ssh.authenticated') || f.has('rdp.authenticated')
-      || f.has('mssql.authenticated') || f.has('mysql.authenticated') || f.has('postgres.authenticated')
-      || f.has('ftp.authenticated')) return 'credentialed';
+    var curEng = (OBOL.store && OBOL.store.active && OBOL.store.active()) || {};
+    var isMulti = Array.isArray(curEng.targets) && curEng.targets.length > 1;
+    if (f.facts.some(function (x) {
+      if (!x || x.state !== 'supported') return false;
+      if (/^(?:credential\.validated|(?:smb|ldap|winrm|rdp|ssh|ftp|mssql|mysql|postgres|http|wmi)\.authenticated)$/.test(x.kind)) return true;
+      if (/^credential\.(?:available|plaintext|password|ntlm_hash)$/.test(x.kind)) {
+        var xv = x.value || {};
+        if (x.source === 'cross-host-reuse' || xv.unvalidatedOnTarget) return false;
+        if (isMulti && (xv.method === 'briefing' || x.source === 'launch' || x.source === 'briefing' || x.source === 'params' || x.source === 'targets')) return false;
+        return String(x.scope || '').indexOf('host:') === 0;
+      }
+      return false;
+    })) return 'credentialed';
+    var hasZeroScan = f.facts.some(function (x) { return x && x.state === 'supported' && x.kind === 'scan.nmap.quick' && x.value && x.value.noOpenPorts === true; });
+    var hasDegScan = f.facts.some(function (x) { return x && x.state === 'supported' && x.kind === 'scan.nmap.degraded' && !(x.value && x.value.quickRecovered); });
+    var hasAnyOpenPort = f.facts.some(function (x) { return x && x.state === 'supported' && (x.kind === 'ports.open' || /^port:\d+$/.test(x.kind)); });
+    var hasActivePivot = f.facts.some(function (x) { return x && x.state === 'supported' && x.kind === 'tunnel.reachable_via_pivot' && x.value && x.value.active; });
+    if (!hasAnyOpenPort && !hasActivePivot && (hasZeroScan || hasDegScan)) {
+      var hIp = '';
+      for (var fi = 0; fi < f.facts.length; fi++) {
+        var sc = f.facts[fi] && f.facts[fi].scope;
+        if (sc && sc.indexOf('host:') === 0 && sc !== 'host:target') { hIp = sc.slice(5); break; }
+      }
+      if (hasZeroScan && hIp && OBOL.pack && typeof OBOL.pack.isUnreachedPivotHost === 'function' && OBOL.pack.isUnreachedPivotHost(curEng, hIp)) {
+        return 'pivot_blocked';
+      }
+      return 'scan_retry';
+    }
     if (f.facts.some(function (x) { return x.state === 'supported' && x.kind.indexOf('target.') !== 0 && x.kind.indexOf('host.') !== 0; })) return 'enumerated';
     return 'discovered';
   }
@@ -173,6 +199,28 @@
       };
     });
 
+    (facts.values('credential.candidate') || []).forEach(function (v) {
+      if (!v) return;
+      if (v.kind === 'vcs_token' && v.token) {
+        var repoHint = '';
+        if (v.remote) { var rm = String(v.remote).match(/github\.com\/([^\/\s]+(?:\/[^\/\s.]+)?)/i); if (rm) repoHint = rm[1]; }
+        var uLbl = v.user || (repoHint ? ('git:' + repoHint) : 'GitHub PAT (.git/config)');
+        if (!out.some(function (x) { return x.password === v.token; })) {
+          out.push({
+            user: uLbl,
+            domain: '',
+            password: v.token,
+            nthash: '',
+            secretType: 'TOKEN',
+            forHost: ip,
+            status: 'for-host',
+            badgeLabel: 'Leaked Token',
+            badgeCls: 'cred-st-hint'
+          });
+        }
+      }
+    });
+
     var ORDER = { admin: 0, valid: 1, 'for-host': 2, untested: 3, rejected: 4 };
     out.sort(function (a, b) { return (ORDER[a.status] || 9) - (ORDER[b.status] || 9); });
     return out;
@@ -208,7 +256,7 @@
               entry.rawService = rawSvc;
             }
             var cleanSvc = rawSvc.replace(/\?$/, '');
-            if (!entry.service || entry.service === 'unknown' || cleanSvc.indexOf('ssl/') === 0) {
+            if (!entry.service || entry.service === 'unknown' || cleanSvc.indexOf('ssl/') === 0 || (v.version && cleanSvc && !/\?$/.test(rawSvc))) {
               entry.service = cleanSvc;
             }
           }
@@ -287,6 +335,11 @@
         if ((/Server:\s*AppManager\b/i.test(blk) || /JSESSIONID_APM_/i.test(blk)) && (!ent.version || /^appmanager$/i.test(ent.version))) {
           ent.version = 'AppManager';
         }
+        if (pNum === 1978 && /\bsystem\s+windows\s+\d+\.\d+\b/i.test(blk)) {
+          ent.service = 'wifi-mouse';
+          ent.version = 'WiFi Mouse Server (system windows 6.2 - EDB-50972 RCE)';
+          ent.versionProbed = true;
+        }
       }
       hostTxt.split(/\r?\n/).forEach(function (ln) {
         var pm = /^\s*(\d{1,5})\/(tcp|udp)\s+open\s+(\S+)(?:\s+(.*))?$/i.exec(ln);
@@ -299,9 +352,13 @@
             if (/\?$/.test(pm[3]) || didSv) ent.versionProbed = true;
             if (/\?$/.test(pm[3])) ent.rawService = pm[3];
             var vCol = String(pm[4] || '').trim();
+            var cleanPmSvc = String(pm[3] || '').replace(/\?$/, '');
             if (vCol && !ent.version) {
               ent.version = vCol;
               ent.versionProbed = true;
+            }
+            if (vCol && cleanPmSvc && cleanPmSvc !== 'unknown' && !/\?$/.test(pm[3])) {
+              ent.service = cleanPmSvc;
             }
           }
           return;
@@ -315,6 +372,22 @@
         }
       });
       flushBlk(curP, curBlk);
+      if (didSv && portMap[3000] && portMap[3001] && portMap[3003]) {
+        var s3000 = String(portMap[3000].rawService || portMap[3000].service || '').toLowerCase();
+        var s3001 = String(portMap[3001].rawService || portMap[3001].service || '').toLowerCase();
+        var s3003 = String(portMap[3003].rawService || portMap[3003].service || '').toLowerCase();
+        if (/^(?:ppp\??|aerospike|unknown)$/.test(s3000) && /^(?:nessus\??|aerospike.*|unknown)$/.test(s3001) && /^(?:cgms\??|aerospike.*|unknown)$/.test(s3003)) {
+          portMap[3000].service = 'aerospike';
+          portMap[3000].version = 'Aerospike Server (service - CVE-2020-13151)';
+          portMap[3000].versionProbed = true;
+          portMap[3001].service = 'aerospike-fabric';
+          portMap[3001].version = 'Aerospike Server (fabric)';
+          portMap[3001].versionProbed = true;
+          portMap[3003].service = 'aerospike-info';
+          portMap[3003].version = 'Aerospike Server (info)';
+          portMap[3003].versionProbed = true;
+        }
+      }
     });
 
     var webTitles = [];
@@ -349,9 +422,9 @@
       }
 
       var wk = WELL_KNOWN_PORTS[p] || null;
-      var osBg = (!wk && OS_BG_PORTS[p] && !raw.version) ? OS_BG_PORTS[p] : null;
+      var osBg = (!wk && OS_BG_PORTS[p] && (!raw.version || /^(?:Microsoft HTTPAPI httpd|Windows Delivery Optimization)/i.test(raw.version))) ? OS_BG_PORTS[p] : null;
       var isCustom = !wk && !osBg;
-      var isTableGuess = !raw.version && !raw.httpConfirmed && (!svcLow || NMAP_TABLE_GUESS_RE.test(svcLow));
+      var isTableGuess = !raw.version && !raw.httpConfirmed && ((isCustom && !raw.versionProbed) || !svcLow || NMAP_TABLE_GUESS_RE.test(svcLow));
       var needsVersionScan = !raw.version && !raw.versionProbed && !raw.httpConfirmed && (isCustom || isTableGuess);
       var isSilentAfterSv = Boolean(raw.versionProbed && !raw.version && !raw.httpConfirmed && (isCustom || isTableGuess));
       var isManageEnginePort = Boolean(hasManageEngine && (p === 44444 || p === 8443 || p === 9090 || /^appmanager$/i.test(raw.version || '')));
@@ -360,7 +433,7 @@
         ? 'appmanager'
         : (/mainserver/i.test(raw.version || '')
             ? 'http-xml'
-            : (wk ? wk.short : osBg ? osBg.short : (raw.httpConfirmed ? 'http' : (svcLow && !NMAP_TABLE_GUESS_RE.test(svcLow) ? svcLow : ('custom-' + p)))));
+            : (wk ? wk.short : osBg ? osBg.short : (raw.httpConfirmed ? 'http' : (svcLow && !isTableGuess ? svcLow : ('custom-' + p)))));
       var role = isManageEnginePort
         ? 'Web App / RCE Lead'
         : (/mainserver/i.test(raw.version || '')
@@ -451,6 +524,12 @@
       } else if (isSilentAfterSv && hasWinFoothold) {
         probeCmd = 'cmd /c "for /f \\"tokens=5\\" %a in (\'netstat -ano ^| findstr :' + p + '\') do @tasklist /fi \\"pid eq %a\\""';
         probeLabel = 'Find PID (On-Host)';
+      } else if (raw.versionProbed || raw.version) {
+        var portNse = (OBOL.command && typeof OBOL.command.buildNmapNseScripts === 'function')
+          ? OBOL.command.buildNmapNseScripts([p], null)
+          : 'default,safe';
+        probeCmd = 'nmap -Pn -sV -p ' + p + ' --script ' + portNse + ' ' + ip;
+        probeLabel = 'NSE Probe';
       } else {
         probeCmd = 'nmap -Pn -sC -sV -p ' + p + ' ' + ip;
         probeLabel = '-sC -sV';
@@ -483,10 +562,17 @@
       });
     });
 
-    var realPortNums = realPorts.filter(function (r) { return !r.isOsBg; }).map(function (r) { return r.port; });
+    var nonBgRealPorts = realPorts.filter(function (r) { return !r.isOsBg; });
+    var realPortNums = nonBgRealPorts.map(function (r) { return r.port; });
     if (!realPortNums.length) realPortNums = realPorts.map(function (r) { return r.port; });
+    var allRealProbed = nonBgRealPorts.length > 0 && nonBgRealPorts.every(function (r) { return r.versionProbed; });
+    var allRealNse = (allRealProbed && OBOL.command && typeof OBOL.command.buildNmapNseScripts === 'function')
+      ? OBOL.command.buildNmapNseScripts(realPortNums, facts)
+      : '';
     var allRealScanCmd = realPortNums.length
-      ? ('nmap -Pn -sC -sV -p ' + realPortNums.join(',') + ' -oN scans/nmap-services-' + ip + '.txt ' + ip)
+      ? (allRealProbed && allRealNse
+          ? ('nmap -Pn -sV -p ' + realPortNums.join(',') + ' --script ' + allRealNse + ' -oN scans/nmap-nse-' + ip + '.txt ' + ip)
+          : ('nmap -Pn -sC -sV -p ' + realPortNums.join(',') + ' -oN scans/nmap-services-' + ip + '.txt ' + ip))
       : '';
     var customScanCmd = unprobedCustomPorts.length
       ? ('nmap -Pn -sC -sV -p ' + unprobedCustomPorts.join(',') + ' -oN scans/nmap-custom-' + ip + '.txt ' + ip)
@@ -498,6 +584,7 @@
       customPorts: customPorts,
       unprobedCustomPorts: unprobedCustomPorts,
       probedCustomPorts: probedCustomPorts,
+      allRealProbed: allRealProbed,
       allRealScanCmd: allRealScanCmd,
       customScanCmd: customScanCmd
     };
@@ -580,7 +667,7 @@
       + '  </div>'
       + '  <div class="dossier-port-actions">'
       +      (pInfo.customScanCmd ? '<button type="button" class="cr-btn-neon neon-amber small btn-copy" data-copy="' + U.attr(pInfo.customScanCmd) + '" title="' + U.attr(pInfo.customScanCmd) + '">Scan Custom Ports (-sC -sV: ' + unprobedCustomPorts.join(',') + ')</button>' : '')
-      +      (pInfo.allRealScanCmd ? '<button type="button" class="cr-btn-neon neon-cyan small btn-copy" data-copy="' + U.attr(pInfo.allRealScanCmd) + '" title="' + U.attr(pInfo.allRealScanCmd) + '">Service Scan All (' + realPorts.length + ' Ports)</button>' : '')
+      +      (pInfo.allRealScanCmd ? '<button type="button" class="cr-btn-neon neon-cyan small btn-copy" data-copy="' + U.attr(pInfo.allRealScanCmd) + '" title="' + U.attr(pInfo.allRealScanCmd) + '">' + (pInfo.allRealProbed ? ('Targeted NSE Probe (' + realPorts.length + ' Ports)') : ('Service Scan All (' + realPorts.length + ' Ports)')) + '</button>' : '')
       + '  </div>'
       + '</div>'
       + '<div tabindex="0" role="region" aria-labelledby="dossier-port-cap" class="dossier-port-table-wrap ws-clear-box">'
@@ -590,6 +677,88 @@
       + '  </table>'
       + '</div>'
       + rpcCollapseHtml
+      + '</section>';
+  }
+
+  function leadsBreakdownPanel(ip, facts, eng) {
+    var explainFn = (OBOL.targets && OBOL.targets.explainHostLeads) ? OBOL.targets.explainHostLeads : null;
+    if (!explainFn) return '';
+    var leads = explainFn(ip, facts, eng) || [];
+    var vulnScanVals = facts ? (facts.values('scan.nmap.vuln') || []) : [];
+    var vulnersSummaries = facts ? (facts.values('vuln.vulners_summary') || []) : [];
+    if (!leads.length && !vulnScanVals.length && !vulnersSummaries.length) return '';
+    var cardsHtml = leads.map(function (ld, idx) {
+      var mb = (idx < leads.length - 1 || vulnScanVals.length || vulnersSummaries.length) ? '12px' : '0';
+      return '<article class="td-lead-card ws-clear-box" style="border:1px solid rgba(245,158,11,0.34);background:rgba(245,158,11,0.05);border-radius:10px;padding:14px 16px;margin-bottom:' + mb + '">'
+        + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">'
+        + '  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
+        + '    <span class="tgt-posture-pill is-warn" style="margin:0;font-size:12px">' + esc(ld.badge) + '</span>'
+        + '    <h3 style="margin:0;font-size:15px;color:#f8fafc">' + esc(ld.title) + '</h3>'
+        + '  </div>'
+        + '  <div style="display:flex;align-items:center;gap:8px">'
+        + (ld.port ? '<span class="pill">' + esc(ld.port) + '</span>' : '')
+        + (ld.factKind ? '<code class="mono small muted">' + esc(ld.factKind) + '</code>' : '')
+        + '  </div>'
+        + '</div>'
+        + '<div style="margin-bottom:8px">'
+        + '  <div class="small" style="color:#fbbf24;font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:0.04em">Matched Signature (Raw Proof)</div>'
+        + '  <pre class="mono small" style="margin:0;padding:8px 10px;background:rgba(0,0,0,0.45);border:1px solid rgba(255,255,255,0.08);border-radius:6px;color:#fcd34d;white-space:pre-wrap;overflow-x:auto">' + esc(ld.signature) + '</pre>'
+        + '</div>'
+        + '<div style="margin-bottom:' + (ld.command ? '10px' : '0') + '">'
+        + '  <div class="small" style="color:#94a3b8;font-weight:600;margin-bottom:3px;text-transform:uppercase;letter-spacing:0.04em">What It Means &amp; Why It Is Helpful</div>'
+        + '  <p class="small" style="margin:0;color:#e2e8f0;line-height:1.5">' + esc(ld.meaning) + '</p>'
+        + '</div>'
+        + (ld.command
+            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;background:rgba(6,182,212,0.08);border:1px solid rgba(6,182,212,0.28);border-radius:6px">'
+              + '<div style="min-width:0;flex:1">'
+              + '  <div class="small" style="color:#67e8f9;font-weight:600;margin-bottom:2px">Unlocked Move: ' + esc(ld.moveTitle || ld.moveId) + '</div>'
+              + '  <code class="mono small" style="color:#f8fafc;word-break:break-all">' + esc(ld.command) + '</code>'
+              + '</div>'
+              + '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">'
+              + '  <button type="button" class="cr-btn-neon neon-cyan small btn-copy" data-copy="' + U.attr(ld.command) + '">Copy Lead Cmd</button>'
+              + '  <a class="cr-btn-glass small" href="#/path">Open in Cockpit &rarr;</a>'
+              + '</div>'
+              + '</div>'
+            : '')
+        + '</article>';
+    }).join('');
+
+    var noiseDigestHtml = '';
+    if (vulnScanVals.length || vulnersSummaries.length) {
+      var vs = vulnScanVals[0] || {};
+      var vRows = vs.vulners_rows_filtered || vulnersSummaries.reduce(function (acc, s) { return acc + (s.raw_rows || 0); }, 0);
+      var negSupp = vs.negative_suppressed || 0;
+      var dosFilt = vs.dos_filtered || (facts ? (facts.values('vuln.nse_dos') || []).length : 0);
+      var vRowsHtml = vulnersSummaries.map(function (s) {
+        var refs = (s.edb_ids || []).concat(s.msf_modules || []).concat((s.top_cves || []).slice(0, 3));
+        return '<div class="small" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;background:rgba(0,0,0,0.3);border-radius:6px;margin-top:5px">'
+          + '<div><strong style="color:#e2e8f0">' + esc((s.port || '?') + '/tcp') + '</strong> <code class="mono muted">' + esc(s.cpe || s.service || '') + '</code>'
+          + (s.distro_backport_likely ? ' <span class="pill" style="font-size:10px;opacity:0.8" title="Ubuntu/Debian packages backport security fixes without bumping the upstream banner version">Distro Backport Likely</span>' : '')
+          + '</div>'
+          + '<div class="mono small" style="color:#94a3b8">' + esc(s.raw_rows || 0) + ' CPE rows &rarr; ' + (refs.length ? ('<span style="color:#67e8f9">' + esc(refs.slice(0, 5).join(', ')) + '</span>') : 'passive advisory only') + '</div>'
+          + '</div>';
+      }).join('');
+      noiseDigestHtml = '<details class="dossier-rpc-collapse" style="margin-top:6px">'
+        + '<summary class="dossier-rpc-sum">NSE Vulnerability Scan Signal-vs-Noise Filter &mdash; '
+        + (vRows ? (vRows + ' passive CPE rows, ') : '')
+        + (negSupp ? (negSupp + ' negative checks, ') : '')
+        + (dosFilt ? (dosFilt + ' DoS-only alerts ') : '')
+        + 'filtered to surface ' + leads.length + ' active lead' + (leads.length === 1 ? '' : 's') + '</summary>'
+        + '<div class="dossier-rpc-body">'
+        + '<p class="dossier-rpc-note">OBOL separates <strong>active-probe confirmations</strong> (shown above) from <strong>passive CPE banner tables</strong> (<code>vulners</code>), negative script checks (<code>Couldn\'t find any...</code>), and DoS-only checks (<code>http-slowloris-check</code>) so your attack path is never buried in false positives.</p>'
+        + vRowsHtml
+        + '</div></details>';
+    }
+
+    return '<section class="dossier-port-panel dossier-leads-panel station-card neon-lane-amber">'
+      + '<div class="dossier-port-head">'
+      + '  <div class="dossier-port-title-wrap">'
+      + '    <h2 class="coach-sec-h" style="color:#fbbf24">Matched Signatures &amp; Active Leads</h2>'
+      + '    <span class="pill" style="border-color:rgba(245,158,11,0.4);color:#fcd34d">' + leads.length + ' Proven Lead' + (leads.length === 1 ? '' : 's') + '</span>'
+      + '  </div>'
+      + '</div>'
+      + cardsHtml
+      + noiseDigestHtml
       + '</section>';
   }
 
@@ -634,16 +803,37 @@
       });
     });
     if (facts.has('port:3306') || facts.has('mysql.reachable')) surfaceItems.push('<span class="di-chip di-chip-ad">MySQL / MariaDB (3306)</span>');
+    if (facts.has('mysql.local_only')) surfaceItems.push('<span class="di-chip di-chip-warn" title="Remote connections rejected by MySQL Host ACL; enumerate from 127.0.0.1 after shell">MySQL Host-ACL Restricted (Local Only)</span>');
+    if (facts.has('ssh.auth_methods')) {
+      var samV = (facts.values('ssh.auth_methods') || [])[0] || {};
+      if (Array.isArray(samV.methods) && samV.methods.length) {
+        surfaceItems.push('<span class="di-chip">SSH Auth: ' + esc(samV.methods.join(', ')) + '</span>');
+      }
+    }
 
     var hostActs = ((eng.activities || []).filter(function (a) {
-      return a && (a.target === ip || a.scope === 'host:' + ip);
+      return a && (a.target === ip || a.scope === 'host:' + ip || (Array.isArray(a.targets) && a.targets.indexOf(ip) >= 0));
     })).slice().reverse();
+    function hostScopedSnippet(fullText, hostIp) {
+      var s = String(fullText || '').trim();
+      if (!s || !hostIp || s.indexOf('Nmap scan report for ') < 0) return s;
+      var blocks = s.split(/(?=^Nmap scan report for )/m);
+      for (var bi = 0; bi < blocks.length; bi++) {
+        var firstLine = blocks[bi].split(/\r?\n/, 1)[0] || '';
+        if (firstLine.indexOf('Nmap scan report for ') === 0 && firstLine.indexOf(hostIp) >= 0) {
+          var nextIdx = firstLine.length + 1;
+          var nextLine = blocks[bi].slice(nextIdx);
+          if (nextLine.indexOf('Host is up') >= 0 || blocks.length <= 2) return blocks[bi].trim();
+        }
+      }
+      return s;
+    }
     var logHtml = hostActs.length
       ? '<details class="dossier-log-collapse"><summary class="dossier-log-sum">Host Terminal History (' + hostActs.length + ' paste' + (hostActs.length === 1 ? '' : 's') + ' on ' + esc(ip) + ')</summary>'
         + '<div class="dossier-log-list">'
         + hostActs.slice(0, 8).map(function (a) {
             var cmdLine = a.command || (a.outcome && a.outcome.command) || a.source || 'Pasted terminal output';
-            var rawSnippet = String(a.raw || a.text || '').trim();
+            var rawSnippet = hostScopedSnippet(a.stdout || a.raw || a.text || a.sample || '', ip);
             return '<div class="dossier-log-item">'
               + '<div class="dossier-log-head"><code class="dossier-log-cmd">' + esc(cmdLine) + '</code></div>'
               + (rawSnippet ? '<pre class="dossier-log-raw"><code>' + esc(rawSnippet.slice(0, 1200)) + (rawSnippet.length > 1200 ? '\n…' : '') + '</code></pre>' : '')
@@ -670,8 +860,22 @@
   // One paste feeds the engagement-wide report, filed under this host (see the global paste, phase 3).
   function evidencePanel(ip, facts) {
     var eng = OBOL.store.active() || {};
-    var latest = ((eng.activities) || []).find(function (a) { return a && a.target === ip && a.outcome; });
-    var receipt = latest && OBOL.ingest ? OBOL.ingest.renderOutcome(latest.outcome) : '';
+    var latest = ((eng.activities) || []).find(function (a) {
+      return a && a.outcome && (a.target === ip || a.scope === 'host:' + ip || (Array.isArray(a.targets) && a.targets.indexOf(ip) >= 0));
+    });
+    var latestOutcome = latest ? Object.assign({}, latest.outcome) : null;
+    if (latestOutcome) {
+      latestOutcome.context = Object.assign({}, latestOutcome.context || {}, { target: ip });
+      if (/^\s*(?:sudo\s+)?(?:nmap|masscan|rustscan)\b/i.test(latest.command || '')) {
+        latestOutcome.context.principal = '';
+      }
+      if (Array.isArray(latestOutcome.observed) && !facts.has('credential.candidate')) {
+        latestOutcome.observed = latestOutcome.observed.filter(function (msg) {
+          return !/candidate credentials/i.test(msg);
+        });
+      }
+    }
+    var receipt = latestOutcome && OBOL.ingest ? OBOL.ingest.renderOutcome(latestOutcome) : '';
     var intelHtml = hostIntelSummary(ip, facts, eng);
     var kinds = provenKinds(facts);
     function factRowHtml(k) {
@@ -866,13 +1070,15 @@
       + '<dl class="ident target-ident">'
       + '<div class="ident-row"><dt>IP</dt><dd class="ident-ip"><h1 class="route-h1 inline">' + esc(idn.ip) + '</h1>' + ((t && Array.isArray(t.previousIps) && t.previousIps.length) ? ' <span class="hb-prev-ip" title="Previous IP(s): ' + U.attr(t.previousIps.join(', ')) + '">was ' + esc(t.previousIps[t.previousIps.length - 1]) + '</span>' : '') + '</dd></div>'
       + identRow('Hostname', idn.hostname, 'ident-host', idn.hostname && idn.fqdn !== idn.hostname ? idn.fqdn : '')
-      + identRow('Domain', idn.domain, 'ident-dom', '')
+      + identRow('Domain', idn.domain || idn.workgroup, 'ident-dom', '')
       + identRow('OS', idn.os, 'ident-os', '')
       + '</dl>'
       + '<div class="home-spine target-chain">' + chain + '</div>'
       + '</div>'
 
       + portInspectorPanel(ip, facts, eng)
+      + firewallEgressPanel(ip, facts, eng)
+      + leadsBreakdownPanel(ip, facts, eng)
 
       // the spine: the working loop for this box, Next Steps beside Evidence
       + '<div class="tw-spine">'
@@ -900,6 +1106,53 @@
       + '</section>';
   }
 
+  function firewallEgressPanel(ip, facts, eng) {
+    if (!OBOL.ports) return '';
+    var sum = OBOL.ports.targetFirewallSummary(ip, facts, eng);
+    var eg = sum.egress || {};
+    var pState = eng ? OBOL.ports.ensure(eng) : { preferInBandGlobal: false, preferInBandByTarget: {} };
+    var inBandOn = Boolean((ip && pState.preferInBandByTarget[ip]) || pState.preferInBandGlobal || sum.preferInBand);
+    var fwp = eg.fwProfile || null;
+    if (sum.state === 'unknown' && !inBandOn && (!facts || !facts.has || (!facts.has('foothold.windows') && !facts.has('foothold.linux') && !facts.has('access.shell')))) {
+      return '';
+    }
+    var statusText = sum.label || 'Host Firewall & Egress Unverified (Orientation Check Pending)';
+    var allowedHtml = (eg.allowedPorts && eg.allowedPorts.length)
+      ? eg.allowedPorts.map(function (pt) { return '<span class="pfw-tag pfw-tag-ok">:' + esc(pt) + ' Open</span>'; }).join(' ')
+      : (eg.allTcpBlocked ? '<span class="pfw-tag pfw-tag-warn">0 Outbound TCP Ports Open</span>' : '<span class="muted small">All Outbound TCP Assumed Open</span>');
+    var inbHtml = (eg.inboundBlocked && eg.inboundBlocked.length)
+      ? '<div class="pfw-dossier-row"><span class="pfw-dossier-k">Inbound Filtered</span><span>' + eg.inboundBlocked.map(function (pt) { return '<span class="pfw-tag pfw-tag-warn">:' + esc(pt) + ' Blocked</span>'; }).join(' ') + '</span></div>'
+      : '';
+    var profHtml = fwProfileLine(fwProfileObj(fwp));
+    function fwProfileObj(p) { return p || {}; }
+    function fwProfileLine(p) {
+      if (!fwp) return '';
+      if (p.os === 'windows') {
+        var parts = [];
+        if (p.domain) parts.push('Domain: ' + p.domain);
+        if (p.private) parts.push('Private: ' + p.private);
+        if (p.public) parts.push('Public: ' + p.public);
+        return parts.length ? ('<div class="pfw-dossier-row"><span class="pfw-dossier-k">Windows Profiles</span><span>' + esc(parts.join(' | ')) + '</span></div>') : '';
+      }
+      if (p.tool) {
+        return '<div class="pfw-dossier-row"><span class="pfw-dossier-k">Linux Firewall</span><span>' + esc(p.tool + (p.outboundDefault ? ' (outbound ' + p.outboundDefault + ')' : '')) + '</span></div>';
+      }
+      return '';
+    }
+    return '<section class="tw-panel station-card neon-lane-cyan pfw-dossier-card">'
+      + '<div class="tw-panel-h"><span class="tw-panel-l">Firewall &amp; Outbound Egress Posture</span>'
+      + '<button type="button" class="btn-sm pfw-btn-free" data-open-portfw-drawer="1">Kali Port Ledger</button></div>'
+      + '<div class="tw-panel-b ws-clear-box">'
+      + '<div class="pfw-dossier-row"><span class="pfw-dossier-k">Verdict</span><strong>' + esc(statusText) + '</strong></div>'
+      + profHtml
+      + '<div class="pfw-dossier-row"><span class="pfw-dossier-k">Outbound TCP</span><span>' + allowedHtml + '</span></div>'
+      + inbHtml
+      + '<div class="pfw-dossier-row"><span class="pfw-dossier-k">Staging Mode</span>'
+      + '<button type="button" class="btn-sm ' + (inBandOn ? 'pfw-tag-ok' : 'pfw-btn-free') + '" data-dossier-inband="' + U.attr(ip) + '" data-inband-on="' + (inBandOn ? '1' : '0') + '">'
+      + (inBandOn ? 'In-Band Transfer Preferred (On)' : 'Prefer In-Band Transfer (Off)') + '</button></div>'
+      + '</div></section>';
+  }
+
   function resolveRouteTargetIp(eng) {
     var raw = '';
     try { raw = decodeURIComponent((location.hash || '').split('/')[2] || ''); } catch (e) { raw = ((location.hash || '').split('/')[2] || ''); }
@@ -909,6 +1162,15 @@
 
   function mounted(ctx) {
     var mount = ctx.mount || document;
+    U.on(mount, 'click', '[data-dossier-inband]', function (e, btn) {
+      if (!OBOL.ports || !OBOL.store) return;
+      var tIp = btn.getAttribute('data-dossier-inband') || '';
+      var curOn = btn.getAttribute('data-inband-on') === '1';
+      OBOL.store.update(function (eng) {
+        OBOL.ports.setPreferInBand(eng, !curOn, tIp || '*');
+      }, 'ports');
+      OBOL.router.render();
+    });
     if (OBOL.graphview) OBOL.graphview.attach(mount);
     if (OBOL.graphtip && OBOL.graph && OBOL.graph.buildNodeInfo) {
       var eng = OBOL.store.active() || {};
@@ -921,7 +1183,7 @@
     U.on(mount, 'click', '.btn-copy', function (e, b) {
       if (b.getAttribute('data-copy-action') && OBOL.ingest) OBOL.ingest.setLastCopied({ command: b.getAttribute('data-copy'), actionId: b.getAttribute('data-copy-action'),
         target: b.getAttribute('data-copy-target'), executionLocus: b.getAttribute('data-copy-locus') || 'remote' });
-      U.copy(b.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(b.getAttribute('data-copy'), b).then(function (ok) { U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     if (OBOL.targets && OBOL.targets.bindEditDrawer) {
       OBOL.targets.bindEditDrawer(mount, {

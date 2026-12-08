@@ -84,7 +84,7 @@
     'ssh-key-troubleshoot': { cond: 'Does the matching fix (perms / ssh-rsa / passphrase / format / target StrictModes) make the key log in?', onFail: 'Still refused after every fix → the key is likely for a different user or host; re-check who it belongs to.' },
     'x11-keylog': { cond: 'Does the screen grab or keylog reveal a secret (a typed password)?', onFail: 'Nothing sensitive on screen and no password typed yet → keep the keylogger running and re-check.' },
     'tftp-write-shell': { cond: 'Does a PUT land in a served/executed path you can trigger?', onFail: 'The TFTP root is isolated → use it for file read/transfer only.' },
-    'fix-clock-skew': { cond: 'After syncing the clock to the DC, does the Kerberos command work?', onFail: 'Still skewed → sync failed (try rdate/faketime), or the error is not actually skew.' },
+    'fix-clock-skew': { cond: 'With faketime matching the DC clock, does the Kerberos command work?', onFail: 'Still skewed → check the DC offset via rdate -n -p / ntpsec-ntpdate -q, or confirm the error is actually skew.' },
     'account-password-change': { cond: 'Does changing the password let the account authenticate?', onFail: 'Change rejected → the old password is wrong, or policy blocks the new one; re-check the credential.' },
     'vnc-desktop-shell': { cond: 'Can you open a terminal in the VNC desktop and run commands?', onFail: 'Locked-down kiosk desktop → try keyboard shortcuts to a run dialog, or use the session only for what is on screen.' },
     'web-shells': { cond: 'Does the planted shell return command output?', onFail: 'No execution → the drop point is not served as code.' },
@@ -390,14 +390,14 @@
     "prtg-notification-rce": { cond: "Does PRTG Network Monitor Notification Command Execution confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "chm-payload-exec": { cond: "Does Compiled HTML Help (.CHM) Document Weaponization confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "sireprat-iot-exec": { cond: "Does Windows IoT SirepRAT Remote Code Execution confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
-    "crack-modular-hash": { cond: "Does Offline Hash Cracking — PBKDF2 / Argon2 / Flask / Gitea / phpass confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
+    "crack-modular-hash": { cond: "Does Offline Hash Cracking - PBKDF2 / Argon2 / Flask / Gitea / phpass confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "writable-etc-shadow-sudoers": { cond: "Does Writable /etc/shadow or /etc/sudoers Direct Escalation confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "linux-root-cred-harvest": { cond: "Does Post-Root Credential & SSH Key Harvest confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "runas-savedcred-exec": { cond: "Does Stored Windows Credential Execution (runas /savecred) confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "sebackup-serestore-abuse": { cond: "Does SeBackupPrivilege & SeRestorePrivilege Registry / File Read confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "smbv1-vuln-verify": { cond: "Does SMBv1 Dialect & Vulnerability Verification confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "rpc-endpoint-abuse": { cond: "Does MSRPC Endpoint Mapper & Interface Enumeration confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
-    "fix-samr-null-denied": { cond: "Does SAMR Null Session Denied — Pivot to Authenticated / LSA / SMB Enum confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
+    "fix-samr-null-denied": { cond: "Does SAMR Null Session Denied - Pivot to Authenticated / LSA / SMB Enum confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "post-proof-loot-sweep": { cond: "Does Post-Proof Loot & Network Pivot Sweep confirm the expected signal?", onFail: "Signal not present -> record the negative result and pivot to the next branch." },
     "edb-searchsploit-lookup": { cond: "Does searchsploit return a non-DoS RCE, auth-bypass, SQLi, or LFI PoC matching the fingerprinted version?", onFail: "No matching public exploit -> pivot to web/service enumeration and credential discovery." },
     "edb-mirror-and-inspect": { cond: "Did inspecting the mirrored PoC reveal its CLI flags, hardcoded constants, and any Python 2 or proxy hazards?", onFail: "PoC is Metasploit-only or incomplete -> translate its raw HTTP/socket payload into curl or Python by hand." },
@@ -412,4 +412,37 @@
     "web-source-sink-audit": { cond: "Does the disclosed source or manifest expose a database/JWT secret, outdated package, or dangerous code sink?", onFail: "Read files are benign -> use the disclosed layout to read adjacent route controllers and config files." },
     "web-vuln-sink-exploit": { cond: "Does driving crafted input into the disclosed sink yield command execution or an authentication bypass?", onFail: "Input filtered upstream -> trace middleware validation in the disclosed source and adjust encoding." }
   };
+
+// === STAGE3B_FORKS_START ===
+  if (OBOL.DECISION_FORKS) {
+    OBOL.DECISION_FORKS['seloaddriver-abuse'] = {
+      cond: 'Does SeLoadDriverPrivilege load the signed vulnerable driver via NtLoadDriver without HVCI or blocklist rejection?',
+      onFail: 'Driver load blocked or rejected -> pivot to another token privilege, service ACL, or credential lead.'
+    };
+    OBOL.DECISION_FORKS['windows-custom-script-triage'] = {
+      cond: 'Does inspecting the custom Windows script confirm write permissions, scheduled task ownership, or hardcoded credentials?',
+      onFail: 'Read-only unscheduled script -> mark negative and pivot to services, token privileges, or stored creds.'
+    };
+    OBOL.DECISION_FORKS['doas-abuse'] = {
+      cond: 'Does /etc/doas.conf permit nopass execution as root or execute the configured binary with elevated privilege?',
+      onFail: 'doas denied or password-gated -> check sudo, capabilities, SUID binaries, or other user passwords.'
+    };
+    OBOL.DECISION_FORKS['sudo-third-party-automation'] = {
+      cond: 'Does the sudo-permitted automation or backup utility accept custom playbooks, hooks, or RSH commands as root?',
+      onFail: 'Arguments locked down by sudoers -> verify exact wildcard/subcommand constraints and inspect other vectors.'
+    };
+    OBOL.DECISION_FORKS['custom-script-triage'] = {
+      cond: 'Does reading the custom Linux script confirm writable ACLs, root cron/systemd execution, PATH hijacks, or Python module hijacks?',
+      onFail: 'Root-owned read-only script with safe absolute commands -> retire in one paste and move to the next vector.'
+    };
+    OBOL.DECISION_FORKS['mobile-mouse-rce'] = {
+      cond: 'Is Mobile Mouse Server 3.6.0.4 accepting unauthenticated TCP control connections on port 9099?',
+      onFail: 'Port closed, password-gated, or patched -> fall back to enumerated web, SMB, or secondary services.'
+    };
+    OBOL.DECISION_FORKS['linux-root-script-inspect'] = {
+      cond: 'Does inspecting the UID 0 scheduled script reveal writable permissions, tar wildcards, relative PATH calls, or hijackable imports?',
+      onFail: 'Script hardened and read-only -> inspect sibling cron/systemd targets or custom binaries.'
+    };
+  }
+// === STAGE3B_FORKS_END ===
 })(typeof globalThis !== 'undefined' ? globalThis : this);

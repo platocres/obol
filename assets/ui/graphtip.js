@@ -1,7 +1,7 @@
 /*!
- * obol ui — graphtip.js — hover/focus cards for path-graph nodes. On hovering (or keyboard-focusing) a
+ * obol ui - graphtip.js - hover/focus cards for path-graph nodes. On hovering (or keyboard-focusing) a
  * node, a floating card explains what it is, why it matters, the note (proven / ready / locked), the
- * command to run — with a copy button — and references. Content comes from OBOL.graph.buildNodeInfo.
+ * command to run - with a copy button - and references. Content comes from OBOL.graph.buildNodeInfo.
  * The card is position:fixed on <body> so the graphview's overflow:hidden never clips it.
  */
 (function (root) {
@@ -38,7 +38,7 @@
     _card.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('[data-gvcopy]'); if (!b) return;
       var cmd = b.getAttribute('data-gvcopy');
-      if (U.copy) U.copy(cmd).then(function (ok) { if (U.toast) U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
+      if (U.copy) U.copy(cmd, b).then(function (ok) { if (U.toast) U.toast(ok ? 'Command copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     document.body.appendChild(_card);
     return _card;

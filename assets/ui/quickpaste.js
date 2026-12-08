@@ -13,7 +13,13 @@
   var U = OBOL.util;
   function esc(s) { return U.esc(String(s == null ? '' : s)); }
 
-  var _overlay = null, _lastFocus = null, _boundStep = null;
+  var _overlay = null, _lastFocus = null, _boundStep = null, _qpDebounce = null;
+  var QP_FILE_MAX = 25 * 1024 * 1024;
+
+  function scheduleUpdateBinding() {
+    clearTimeout(_qpDebounce);
+    _qpDebounce = setTimeout(updateBinding, 150);
+  }
 
   function routeOptions() {
     var eng = OBOL.store.active() || {};
@@ -31,10 +37,12 @@
     ov.innerHTML = '<div class="qp-panel">'
       + '<div class="qp-head"><span class="qp-title">Paste evidence</span>'
       + '<button type="button" class="qp-x" data-qp-close aria-label="Close">×</button></div>'
-      + '<p class="qp-sub">Paste one command’s output, or a whole terminal session. Conservative parsers mint only the facts the output actually proves, and each lands on the host it names. New hosts are added for you.</p>'
-      + '<textarea id="qp-text" class="qp-text" placeholder="Paste nmap, nxc, ffuf, secretsdump… output here" spellcheck="false" aria-label="Pasted output"></textarea>'
+      + '<p class="qp-sub">Paste one command’s output, drop a saved .txt output file, or paste a whole terminal session. Conservative parsers mint only the facts the output actually proves, and each lands on the host it names.</p>'
+      + '<textarea id="qp-text" class="qp-text" placeholder="Paste or drop nmap, nxc, snmpwalk, ffuf, secretsdump… output here" spellcheck="false" aria-label="Pasted output"></textarea>'
+      + '<input type="file" id="qp-file" accept=".txt,.log,.out,.json,.xml" hidden>'
       + '<div id="qp-binding" class="qp-sub" role="status" aria-live="polite"></div>'
       + '<div class="qp-row"><label class="qp-route">Route facts to <select id="qp-route" aria-label="Route facts to">' + routeOptions() + '</select></label>'
+      + '<button type="button" class="btn-ghost qp-file-btn" id="qp-file-btn" title="Load a saved .txt or .log output file">Load .txt File</button>'
       + '<button type="button" class="btn-primary" id="qp-go">Analyze &amp; Save Output</button></div>'
       + '<div class="qp-result" id="qp-result" role="status" aria-live="polite"></div>'
       + '</div>';
@@ -49,8 +57,45 @@
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
     document.body.appendChild(ov);
-    ov.querySelector('#qp-text').addEventListener('input', updateBinding);
+    var qpTa = ov.querySelector('#qp-text');
+    var qpFileInp = ov.querySelector('#qp-file');
+    var qpFileBtn = ov.querySelector('#qp-file-btn');
+    function loadQpFile(file) {
+      if (!file) return;
+      var resEl = ov.querySelector('#qp-result');
+      if (file.size > QP_FILE_MAX) {
+        if (resEl) resEl.innerHTML = '<span class="qp-err">File too large (' + Math.round(file.size / 1048576) + ' MB, max 25 MB).</span>';
+        return;
+      }
+      var rdr = new FileReader();
+      rdr.onload = function () {
+        qpTa.value = String(rdr.result || '');
+        updateBinding();
+        var kb = Math.max(1, Math.round(file.size / 1024));
+        if (resEl) resEl.innerHTML = '<span class="qp-ok">Loaded <code>' + esc(file.name) + '</code> (' + kb + ' KB). Click Analyze &amp; Save Output.</span>';
+      };
+      rdr.onerror = function () { if (resEl) resEl.innerHTML = '<span class="qp-err">Could not read that file.</span>'; };
+      rdr.readAsText(file);
+    }
+    qpTa.addEventListener('input', scheduleUpdateBinding);
     ov.querySelector('#qp-route').addEventListener('change', updateBinding);
+    if (qpFileBtn && qpFileInp) {
+      qpFileBtn.addEventListener('click', function () { qpFileInp.value = ''; qpFileInp.click(); });
+      qpFileInp.addEventListener('change', function () {
+        var f = qpFileInp.files && qpFileInp.files[0];
+        if (f) loadQpFile(f);
+        qpFileInp.value = '';
+      });
+    }
+    qpTa.addEventListener('dragover', function (e) { e.preventDefault(); qpTa.classList.add('is-dragover'); });
+    qpTa.addEventListener('dragleave', function () { qpTa.classList.remove('is-dragover'); });
+    qpTa.addEventListener('drop', function (e) {
+      qpTa.classList.remove('is-dragover');
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      e.preventDefault();
+      loadQpFile(f);
+    });
     return ov;
   }
   function updateBinding() {
@@ -78,7 +123,12 @@
     _lastFocus = document.activeElement;
     _boundStep = (opts && typeof opts === 'object' && (opts.command || opts.actionId)) ? opts : null;
     if (_boundStep && OBOL.ingest && typeof OBOL.ingest.setLastCopied === 'function') {
-      OBOL.ingest.setLastCopied(_boundStep.command || '', _boundStep.actionId || '', _boundStep.locus || 'remote', _boundStep.target || '');
+      OBOL.ingest.setLastCopied({
+        command: _boundStep.command || '',
+        actionId: _boundStep.actionId || '',
+        locus: _boundStep.locus || 'remote',
+        target: _boundStep.target || ''
+      });
     }
     if (!_overlay) _overlay = build();
     var titleEl = _overlay.querySelector('.qp-title');
@@ -145,8 +195,22 @@
     resEl.innerHTML = '<span class="qp-wait">Reading...</span>';
     OBOL.ingest.ensureParsers().then(function (okp) {
       if (!okp) { resEl.innerHTML = '<span class="qp-err">Parsers are unavailable right now.</span>'; return; }
+      var boundCmd = (_boundStep && _boundStep.command) || '';
+      var boundActId = (_boundStep && _boundStep.actionId) || '';
+      var boundLocus = (_boundStep && _boundStep.locus) || '';
+      var boundTgt = (_boundStep && _boundStep.target) || '';
       var r;
-      try { r = OBOL.ingest.importSession(text, { target: route, fileName: '' }); }
+      try {
+        r = OBOL.ingest.importSession(text, {
+          target: route,
+          fileName: '',
+          source: 'quickpaste',
+          fallbackCommand: boundCmd,
+          fallbackActionId: boundActId,
+          fallbackLocus: boundLocus,
+          fallbackTarget: boundTgt
+        });
+      }
       catch (e) { r = { ok: false, reason: (e && e.message) || 'error' }; }
       // No prompt-anchored commands found: it is a single raw output paste, not a full session.
       if (r && r.ok && r.imported === 0 && !r.arsenal) { try { r = rawPaste(text, route); } catch (e) { r = { ok: false, reason: (e && e.message) || 'error' }; } }
@@ -190,7 +254,13 @@
       var hosts = r.hosts || [];
       var evDest = configured ? '#/evidence' : '#/home';
       var evLabel = configured ? 'Open Evidence ->' : 'Finish Engagement Setup ->';
-      var cockpitBtn = configured ? '<a class="btn-mini" href="#/path" data-qp-close style="margin-right:8px">Open Cockpit (Next Steps) -></a>' : '';
+      var isAlreadyOnPath = (typeof location !== 'undefined' && String(location.hash || '').indexOf('#/path') === 0)
+        || (OBOL.router && OBOL.router.current && OBOL.router.current() === 'path');
+      var cockpitBtn = configured
+        ? (isAlreadyOnPath
+          ? '<button type="button" class="btn-mini" data-qp-close style="margin-right:8px">Back to Cockpit</button>'
+          : '<a class="btn-mini" href="#/path" data-qp-close style="margin-right:8px">Open Cockpit (Next Steps) -></a>')
+        : '';
       resEl.innerHTML = OBOL.ingest.renderOutcome(r.outcome)
         + '<div class="qp-sub">' + r.added + ' new fact' + (r.added === 1 ? '' : 's')
         + (hosts.length ? ', filed under ' + hosts.map(function (h) { return '<code>' + esc(h) + '</code>'; }).join(', ') : '')

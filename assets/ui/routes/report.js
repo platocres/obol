@@ -54,24 +54,38 @@
       osid: prof.osid || params.osid || '',
       client: prof.client || params.client || '',
       execSummary: prof.execSummary || params.execSummary || '',
+      profile: prof,
     });
   }
 
-  // Estimate visual line height of a single AST block on an A4/US-Letter paper sheet (~44 visual lines).
+  // Estimate visual line height of a single AST block on an A4/US-Letter paper sheet (~40.5 visual lines
+  // inside 1020px min-height sheet padding and Letter PDF printable area).
   // Base64 screenshot URIs (`shot_data_uri`, `data_uri`) are weighted by rendered visual height rather
   // than byte length, and composite blocks (`proof`, `figure`, `pre`, `table`) never split mid-tag.
-  var PAGE_LINE_BUDGET = 44;
+  var PAGE_LINE_BUDGET = 45.2;
 
-  function rowVisualLines(row) {
-    if (!Array.isArray(row) || !row.length) return 1.5;
-    var totalChars = 0, maxColChars = 0;
-    for (var i = 0; i < row.length; i++) {
-      var len = String(row[i] == null ? '' : row[i]).length;
-      totalChars += len;
-      if (len > maxColChars) maxColChars = len;
+  function plainVisualLen(str) {
+    return String(str == null ? '' : str)
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .length;
+  }
+
+  function rowVisualLines(row, colWidths) {
+    if (!Array.isArray(row) || !row.length) return 1.4;
+    var maxCellLines = 1;
+    var n = row.length;
+    for (var i = 0; i < n; i++) {
+      var cellTxt = plainVisualLen(row[i]);
+      var pct = (colWidths && colWidths[i]) ? colWidths[i] : (100 / n);
+      // 698px body width; ~6.6px avg char at 12.5px font minus 16px cell padding
+      var charsPerLine = Math.max(9, Math.floor((698 * (pct / 100) - 16) / 6.6));
+      var linesInCell = Math.max(1, Math.ceil(cellTxt / charsPerLine));
+      if (linesInCell > maxCellLines) maxCellLines = linesInCell;
     }
-    var wrapped = Math.max(Math.ceil(maxColChars / 54), Math.ceil(totalChars / 74));
-    return Math.min(12, Math.max(1.45, wrapped * 1.12 + 0.35));
+    // Each row also carries 10px top/bottom padding + 1px border (~0.55 lines)
+    return maxCellLines * 0.92 + 0.55;
   }
 
   function blockVisualLines(b) {
@@ -80,59 +94,79 @@
       case 'pagebreak':
         return 0;
       case 'heading':
-        return b.level === 1 ? 4.2 : (b.level === 2 ? 3.4 : (b.level === 3 ? 2.6 : 2.1));
+        return b.level === 1 ? 3.2 : (b.level === 2 ? 2.6 : (b.level === 3 ? 2.1 : (b.level === 5 ? 2.1 : 1.75)));
       case 'para':
-        return 1.1 + Math.max(1, Math.ceil(String(b.text || '').length / 82)) * 1.15;
+        return 0.45 + Math.max(1, Math.ceil(plainVisualLen(b.text) / 94)) * 1.0;
       case 'callout':
-        return 2.0 + Math.max(1, Math.ceil(String(b.text || '').length / 76)) * 1.15;
+        return 1.35 + Math.max(1, Math.ceil(plainVisualLen(b.text) / 86)) * 1.0;
       case 'divider':
-        return 1.4;
-      case 'kv':
-        return 1.4 + ((b.pairs && b.pairs.length) || 0) * 1.65;
+        return 1.0;
+      case 'kv': {
+        var kvSum = 0.8;
+        (b.pairs || []).forEach(function (kv) {
+          var vLen = plainVisualLen((kv && kv[1]) || '');
+          kvSum += 0.45 + Math.max(1, Math.ceil(vLen / 64)) * 0.92;
+        });
+        return kvSum;
+      }
       case 'toc':
-        return 3.4 + ((b.items && b.items.length) || 0) * 1.25;
+        return 2.8 + ((b.items && b.items.length) || 0) * 1.28;
       case 'bullets': {
-        var sumB = 1.0;
+        var sumB = 0.65;
         (b.items || []).forEach(function (it) {
-          sumB += Math.max(1.25, Math.ceil(String(it || '').length / 78) * 1.15);
+          sumB += 0.16 + Math.max(1, Math.ceil(plainVisualLen(it) / 90)) * 1.0;
         });
         return sumB;
       }
       case 'code': {
-        var cLines = String(b.text || '').split('\n').length;
-        return 2.4 + Math.min(26, Math.max(1, cLines) * 1.1);
+        var cRaw = String(b.text || '').replace(/\n+$/, '').split('\n');
+        var cLines = 0;
+        cRaw.forEach(function (ln) { cLines += Math.max(1, Math.ceil(ln.length / 84)); });
+        return 1.5 + Math.max(1, cLines) * 0.96;
       }
       case 'terminal': {
-        var cmdLines = Math.max(1, Math.ceil(String(b.command || '').length / 70));
-        var outLines = b.output ? String(b.output).replace(/\n+$/, '').split('\n').length : 0;
-        return 2.8 + Math.min(26, (cmdLines + outLines) * 1.08);
+        var tpLines = b.style === 'target' ? 0 : 1;
+        var cmdLen = String(b.command || '').length;
+        var promptPrefixChars = b.style === 'target' ? 8 : 5;
+        var cmdLines = Math.max(1, Math.ceil((cmdLen + promptPrefixChars) / 84));
+        var outArr = b.output ? String(b.output).replace(/\n+$/, '').split('\n') : [];
+        var outLines = 0;
+        outArr.forEach(function (ln) { outLines += Math.max(1, Math.ceil(ln.length / 84)); });
+        return 1.55 + (tpLines + cmdLines + outLines) * 0.96;
       }
       case 'proof': {
-        var pWeight = 9.5;
+        var pWeight = 7.5;
         if (b.block) {
-          pWeight += 1.6 + Math.min(18, Math.max(3, String(b.block).split('\n').length * 1.08));
+          var pArr = String(b.block).replace(/\n+$/, '').split('\n');
+          var pLns = 0;
+          pArr.forEach(function (ln) { pLns += Math.max(1, Math.ceil(ln.length / 84)); });
+          pWeight += 1.6 + Math.max(3, pLns) * 0.96;
         }
         if (b.shot_data_uri) {
-          pWeight += 15.5;
+          pWeight += 14.5;
         }
         return pWeight;
       }
       case 'image':
-        return (b.is_render ? 15.5 : 19.0) + (b.caption ? 1.4 : 0);
+        return (b.is_render ? 14.0 : 17.0) + (b.caption ? 1.2 : 0);
       case 'table': {
-        var tWeight = 2.2 + (b.caption ? 1.3 : 0);
-        (b.rows || []).forEach(function (r) { tWeight += rowVisualLines(r); });
+        var colW = (OBOL.report && typeof OBOL.report.tableColWidths === 'function')
+          ? OBOL.report.tableColWidths(b.headers || [])
+          : [];
+        var hdrH = rowVisualLines(b.headers || [], colW);
+        var tWeight = 0.75 + hdrH + (b.caption ? 1.1 : 0);
+        (b.rows || []).forEach(function (r) { tWeight += rowVisualLines(r, colW); });
         return tWeight;
       }
       default:
-        return 2.0;
+        return 1.5;
     }
   }
 
   function isKeepWithNext(b) {
     if (!b || !b.t) return false;
     if (b.t === 'heading') return true;
-    if (b.t === 'para' && /^\*\*[^*\r\n]{2,90}\*\*:?\s*$/.test(String(b.text || '').trim())) return true;
+    if (b.t === 'para' && /^\*\*[^*\r\n]{2,110}\*\*:?\s*$/.test(String(b.text || '').trim())) return true;
     return false;
   }
 
@@ -176,8 +210,8 @@
 
       if (b.t === 'heading') {
         var hw = blockVisualLines(b);
-        var minFollow = b.level <= 2 ? 9 : 6;
-        if (pageHasBody(cur) && ((b.level === 2 && curLines >= 29) || (curLines + hw + minFollow > PAGE_LINE_BUDGET))) {
+        var minFollow = b.level <= 2 ? 4.8 : 3.2;
+        if (pageHasBody(cur) && ((b.level === 2 && curLines >= 38) || (curLines + hw + minFollow > PAGE_LINE_BUDGET))) {
           flush();
         }
         cur.push(b);
@@ -187,21 +221,25 @@
 
       // Split oversized tables across sheets while repeating headers on every continuation page.
       if (b.t === 'table' && Array.isArray(b.rows) && b.rows.length > 0) {
-        var baseHdr = 2.2 + (b.caption ? 1.3 : 0);
-        var firstRowH = rowVisualLines(b.rows[0]);
+        var colW = (OBOL.report && typeof OBOL.report.tableColWidths === 'function')
+          ? OBOL.report.tableColWidths(b.headers || [])
+          : [];
+        var hdrRowH = rowVisualLines(b.headers || [], colW);
+        var baseHdr = 0.8 + hdrRowH + (b.caption ? 1.1 : 0);
+        var firstRowH = rowVisualLines(b.rows[0], colW);
         if (pageHasBody(cur) && (curLines + baseHdr + firstRowH > PAGE_LINE_BUDGET)) {
           flush();
         }
         var idx = 0, sliceIdx = 0;
         while (idx < b.rows.length) {
-          var hdrCost = 2.2 + ((sliceIdx === 0 && b.caption) ? 1.3 : (b.caption ? 1.3 : 0));
-          if (pageHasBody(cur) && (curLines + hdrCost + rowVisualLines(b.rows[idx]) > PAGE_LINE_BUDGET)) {
+          var hdrCost = 0.8 + hdrRowH + (b.caption ? 1.1 : 0);
+          if (pageHasBody(cur) && (curLines + hdrCost + rowVisualLines(b.rows[idx], colW) > PAGE_LINE_BUDGET)) {
             flush();
           }
           var sliceRows = [];
           var sliceLines = hdrCost;
           while (idx < b.rows.length) {
-            var rh = rowVisualLines(b.rows[idx]);
+            var rh = rowVisualLines(b.rows[idx], colW);
             if (sliceRows.length > 0 && (curLines + sliceLines + rh > PAGE_LINE_BUDGET)) break;
             sliceRows.push(b.rows[idx]);
             sliceLines += rh;
@@ -220,15 +258,15 @@
         return;
       }
 
-      // Split oversized unordered bullet lists (e.g. long Evidence lists) cleanly across sheets.
-      if (b.t === 'bullets' && !b.ordered && Array.isArray(b.items) && b.items.length > 10 && (curLines + blockVisualLines(b) > PAGE_LINE_BUDGET)) {
+      // Split oversized unordered bullet lists cleanly across sheets.
+      if (b.t === 'bullets' && !b.ordered && Array.isArray(b.items) && b.items.length > 4 && (curLines + blockVisualLines(b) > PAGE_LINE_BUDGET)) {
         var bIdx = 0;
         while (bIdx < b.items.length) {
-          var firstItH = Math.max(1.25, Math.ceil(String(b.items[bIdx] || '').length / 78) * 1.15);
-          if (pageHasBody(cur) && (curLines + 1.0 + firstItH > PAGE_LINE_BUDGET)) flush();
-          var chunkItems = [], chunkH = 1.0;
+          var firstItH = 0.16 + Math.max(1, Math.ceil(plainVisualLen(b.items[bIdx]) / 96)) * 1.0;
+          if (pageHasBody(cur) && (curLines + 0.7 + firstItH > PAGE_LINE_BUDGET)) flush();
+          var chunkItems = [], chunkH = 0.7;
           while (bIdx < b.items.length) {
-            var ih = Math.max(1.25, Math.ceil(String(b.items[bIdx] || '').length / 78) * 1.15);
+            var ih = 0.16 + Math.max(1, Math.ceil(plainVisualLen(b.items[bIdx]) / 96)) * 1.0;
             if (chunkItems.length > 0 && (curLines + chunkH + ih > PAGE_LINE_BUDGET)) break;
             chunkItems.push(b.items[bIdx]);
             chunkH += ih;
@@ -382,7 +420,9 @@
       previewInner = paged.html;
     }
 
-    var totalFindings = ((ctx.findings && ctx.findings.targets) || []).reduce(function (s, t) { return s + ((t.findings || []).length); }, 0);
+    var totalFindings = (OBOL.report && typeof OBOL.report.activeFindingsForProfile === 'function')
+      ? OBOL.report.activeFindingsForProfile(ctx, profileObj).total
+      : ((ctx.findings && ctx.findings.targets) || []).reduce(function (s, t) { return s + ((t.findings || []).length); }, 0);
 
     return '<section class="report-route">'
       + '<div class="rep-header-bar">'
@@ -531,16 +571,34 @@
     });
 
     var outlineNav = document.getElementById('rep-outline-nav');
+    var scrollToAnchor = function (anchor) {
+      var out = document.getElementById('rep-out');
+      if (!out || !anchor) return;
+      var targetEl = out.querySelector('[id="' + anchor.replace(/"/g, '\\"') + '"]');
+      if (targetEl) {
+        var delta = targetEl.getBoundingClientRect().top - out.getBoundingClientRect().top - 12;
+        out.scrollTo({ top: Math.max(0, out.scrollTop + delta), behavior: 'smooth' });
+      }
+    };
     if (outlineNav) {
       outlineNav.addEventListener('click', function (ev) {
         var link = ev.target.closest('.rep-outline-link');
         if (!link) return;
         ev.preventDefault();
         var anchor = link.getAttribute('data-anchor');
-        var out = document.getElementById('rep-out');
-        if (!out || !anchor) return;
-        var targetEl = out.querySelector('[id="' + anchor.replace(/"/g, '\\"') + '"]');
-        if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        outlineNav.querySelectorAll('.rep-outline-link').forEach(function (l) { l.classList.toggle('active', l === link); });
+        scrollToAnchor(anchor);
+      });
+    }
+    var repOut = document.getElementById('rep-out');
+    if (repOut) {
+      repOut.addEventListener('click', function (ev) {
+        var tocLink = ev.target.closest('nav.toc a[href^="#"]');
+        if (!tocLink) return;
+        ev.preventDefault();
+        var rawHref = tocLink.getAttribute('href') || '';
+        var anchor = rawHref.charAt(0) === '#' ? decodeURIComponent(rawHref.slice(1)) : '';
+        scrollToAnchor(anchor);
       });
     }
 
@@ -548,7 +606,7 @@
       btn.addEventListener('click', function () {
         var text = btn.getAttribute('data-copy') || '';
         if (text) {
-          U.copy(text).then(function (ok) { U.toast(ok ? ('Copied: ' + text) : 'Copy failed', ok ? 'ok' : 'err'); });
+          U.copy(text, btn).then(function (ok) { U.toast(ok ? ('Copied: ' + text) : 'Copy failed', ok ? 'ok' : 'err'); });
         }
       });
     });
@@ -590,6 +648,13 @@
           if (st) st.textContent = String(pg.total);
         }
       }
+      var oNav = document.getElementById('rep-outline-nav');
+      if (oNav && OBOL.report && typeof OBOL.report.outline === 'function') {
+        var oItems = OBOL.report.outline(blocks2) || [];
+        oNav.innerHTML = oItems.map(function (item) {
+          return '<a href="#' + esc(item.anchor) + '" class="rep-outline-link lvl-' + item.level + '" data-anchor="' + esc(item.anchor) + '">' + esc(item.text) + '</a>';
+        }).join('');
+      }
     }
     function bindProfileField(id, key) {
       var el = document.getElementById(id);
@@ -621,7 +686,8 @@
       try {
         var p = currentProfile(), c = ctxOf(!(activeEng().ui || {}).reportRedact);
         var stem = stemFor(p, c);
-        var doc = OBOL.report.htmlDocument(OBOL.report.toHtml(OBOL.report.document(p, c)), stem);
+        var profObj = OBOL.report.resolve(p, c);
+        var doc = OBOL.report.htmlDocument(OBOL.report.toHtml(OBOL.report.document(p, c)), (profObj && profObj.title) ? (profObj.title + ' - ' + stem) : stem);
         download(stem + '.html', doc, 'text/html');
       } catch (e) { U.toast('Could not build .html', 'err'); }
     });

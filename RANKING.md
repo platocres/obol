@@ -57,7 +57,7 @@ Every formula in this specification is followed immediately by a plain-English e
 | $\mathcal{K}$, $K(F)$ | Fact `kind` vocabulary, Proven Fact Set (`supported` only) | $\mathcal{K}$ is all possible dotted fact names (e.g. `port:445`); $K(F)$ is the set of fact names currently **proven** in $F$ |
 | $H$, $H_0$, $H_a$ | Held-kind sets | $H$ is a working set of proven fact kinds: $H_0 = K(F)$ holds **before** move $a$, and $H_a = H_0 \cup \text{prod}(a)$ would hold **if move $a$ succeeded** |
 | $\text{Epoch}(F)$ | Access Epoch Fingerprint | Fingerprint string of your current privilege, shell foothold, credentials, and hashes (`anon` when none are held); changing it resets dry-probe counters |
-| $\mathcal{A}$, $a$, $\mathcal{L}(F)$ | Move Library, Action, Live Candidates | $\mathcal{A}$ is the full 370-move library, $a$ (or $b, m, x, y$) is an individual move, and $\mathcal{L}(F)$ is the **live candidate pool** eligible and unfinished right now |
+| $\mathcal{A}$, $a$, $\mathcal{L}(F)$ | Move Library, Action, Live Candidates | $\mathcal{A}$ is the full 388-move library, $a$ (or $b, m, x, y$) is an individual move, and $\mathcal{L}(F)$ is the **live candidate pool** eligible and unfinished right now |
 | $\text{req}\kern0pt_{\text{all}}(a)$, $\text{req}\kern0pt_{\text{any}}(a)$, $\text{prod}(a)$ | `requires_all`, `requires_any`, `produces` | Mandatory prerequisites (ALL must hold), trigger facts (AT LEAST ONE must hold), and output facts minted when move $a$ succeeds |
 | $\Phi$, $\phi$, $\text{Reached}(F)$, $\text{Frontier}(F)$ | Kill-Chain Phases, Reached Phase, Active Frontier | $\Phi$ is the 6 kill-chain stages `0..5`, $\phi$ is a fact or move's stage index, $\text{Reached}(F)$ is the furthest stage proven so far, and $\text{Frontier}(F)$ is the active actionable stage |
 | $\text{Tier}(a, F)$, $\text{StageRank}(a, F)$, $\mathbf{RankKey}$ | Macro Tier (`-1..5`), Sub-Role (`-1..4`), Lexicographic Sort Key | Macro Causal Frontier tier (endgame flags down to speculative gambles), sub-role priority within that tier, and the full left-to-right sort tuple |
@@ -147,7 +147,7 @@ If all four components are empty, $\text{Epoch}(F) = \texttt{anon}$. Whenever a 
 
 ### 3.1 Move Declarations and Eligibility Gates
 
-The move library $\mathcal{A}$ (370 moves across 19 packs) is a directed hypergraph where facts are vertices and moves are hyperedges. Each move $a \in \mathcal{A}$ declares:
+The move library $\mathcal{A}$ (388 moves across 19 packs) is a directed hypergraph where facts are vertices and moves are hyperedges. Each move $a \in \mathcal{A}$ declares:
 
 - $\text{req}_{\text{all}}(a) \subseteq \mathcal{K}$: mandatory conjunctive prerequisite fact kinds.
 - $\text{req}_{\text{any}}(a) \subseteq \mathcal{K}$: disjunctive trigger fact kinds (at least one must hold if non-empty).
@@ -187,7 +187,7 @@ Thus, the **live candidate set** $\mathcal{L}(F) \subseteq \mathcal{A}$ passed t
 \mathcal{L}(F) = \{\, a \in \mathcal{A} \mid \text{eligible}(a, F) \;\land\; \neg\text{settled}(a, F) \;\land\; \neg\text{obsolete}(a, F) \;\land\; a.\text{id} \notin \text{Done}(F) \,\}
 ```
 
-> **In plain English:** The live candidate pool handed to the ranker consists of all moves in the 370-move library that are **currently allowed to run** (`eligible`), **not yet finished** (`settled`), **not superseded by higher access** (`obsolete`), and **not manually checked off** (`Done`) by the operator.
+> **In plain English:** The live candidate pool handed to the ranker consists of all moves in the 388-move library that are **currently allowed to run** (`eligible`), **not yet finished** (`settled`), **not superseded by higher access** (`obsolete`), and **not manually checked off** (`Done`) by the operator.
 
 ### 3.3 The Six-Phase Frontier Model
 

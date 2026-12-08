@@ -500,11 +500,14 @@
       var aclTargets = dedupCI(rawAcl);
       var owned = dedupCI(ownedFromEngagement());
       if (!doms.length && !dcs.length && !uCount && !aclTargets.length && !owned.length) return '';
+      var anyValidated = (facts.facts || []).some(function (f) {
+        return f && f.state === 'supported' && /^(?:credential\.validated|(?:smb|ldap|winrm|rdp|ssh|mssql|ftp|wmi)\.authenticated|access\.(?:admin|system|root))$/.test(f.kind || '');
+      });
 
       var chips = [];
       if (doms.length) chips.push('<span class="bh-tag own">Domain: ' + esc(doms.join(', ')) + '</span>');
       if (dcs.length) chips.push('<span class="bh-tag">DC: ' + esc(dcs[0]) + '</span>');
-      if (owned.length) chips.push('<span class="bh-tag own">Owned creds: ' + esc(owned.join(', ')) + '</span>');
+      if (owned.length) chips.push('<span class="bh-tag' + (anyValidated ? ' own' : '') + '">' + (anyValidated ? 'Owned creds: ' : 'Held creds (untested): ') + esc(owned.join(', ')) + '</span>');
       if (uCount) chips.push('<span class="bh-tag">' + uCount + ' LDAP users enumerated</span>');
       if (aclTargets.length) chips.push('<span class="bh-tag crit">Writable ACL leads: ' + esc(aclTargets.slice(0, 4).join(', ')) + '</span>');
       return '<div class="bh-route" id="bh-live-ad"><div class="bh-acq-h">Live AD Reconnaissance (from Cockpit)</div>'
@@ -1108,7 +1111,7 @@
     renderGraph();
 
     U.on(mount, 'click', '.btn-copy', function (e, b) {
-      var v = b.getAttribute('data-copy'); if (v) U.copy(v).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+      var v = b.getAttribute('data-copy'); if (v) U.copy(v, b).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     U.on(mount, 'click', '[data-bh-preset]', function (e, b) {
@@ -1237,5 +1240,5 @@
   }
 
   OBOL.routes = OBOL.routes || {};
-  OBOL.routes.domain = { render: render, mounted: mounted, hopCommand: hopCommand, pathCommandChain: pathCommandChain, getSamplePreset: getSamplePreset };
+  OBOL.routes.domain = { render: render, mounted: mounted, ingestFileList: ingest, hopCommand: hopCommand, pathCommandChain: pathCommandChain, getSamplePreset: getSamplePreset };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

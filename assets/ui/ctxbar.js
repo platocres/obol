@@ -1,15 +1,15 @@
 /*!
- * obol ui — ctxbar.js — the global engagement context strip.
+ * obol ui - ctxbar.js - the global engagement context strip.
  *
  * A slim bar under the header, present on EVERY route (Learn included), carrying the three pieces of
  * engagement context that any command-filling surface reads: the active engagement, the active
  * credential, and the active target. Promoting these out of the left sidebar (which is hidden on the
  * full-bleed Learn front door) means you can swap the credential or target and have every command,
- * anywhere, re-fill — exactly as on the working surfaces.
+ * anywhere, re-fill - exactly as on the working surfaces.
  *
  * All three are native <select>s on purpose: fully keyboard- and screen-reader-operable, no custom
  * popup to trap focus. The credential list is engagement-wide (OBOL.creds.gather spans every target),
- * and "active target" is the `target` parameter wearing a hat — one source of truth with the left bar.
+ * and "active target" is the `target` parameter wearing a hat - one source of truth with the left bar.
  *
  * A second row is the contextual engagement sub-nav: the per-engagement surfaces, shown only on
  * engagement routes so the reduced five-item top nav never leaves anything unreachable.
@@ -93,6 +93,52 @@
     }).join('');
   }
 
+  function portFwPillHtml() {
+    if (!OBOL.ports || !OBOL.store || !OBOL.store.active) return '';
+    var eng = OBOL.store.active();
+    if (!eng) return '';
+    var p = OBOL.ports.ensure(eng);
+    var entries = p.entries || {};
+    var activeCount = 0, hasConflict = false;
+    Object.keys(entries).forEach(function (k) {
+      var e = entries[k];
+      if (!e || e.status === 'free' || e.status === 'closed') return;
+      activeCount++;
+      if (e.status === 'conflict') hasConflict = true;
+    });
+    var ip = String(eng.activeTarget || (eng.params && eng.params.target) || '').trim();
+    var facts = (ip && OBOL.store.factSetForTarget) ? OBOL.store.factSetForTarget(ip) : (eng.facts || []);
+    var fw = ip ? OBOL.ports.targetFirewallSummary(ip, facts, eng) : { state: 'unknown' };
+    var warnCls = (hasConflict || fw.state === 'blocked') ? ' is-alert' : ((fw.state === 'restricted' || fw.state === 'inbound-filtered') ? ' is-warn' : '');
+    var label = 'Ports: ' + activeCount + ' Active' + (fw.state === 'blocked' ? ' | Egress Blocked' : (fw.state === 'restricted' ? ' | Egress Filtered' : ''));
+    return '<button type="button" class="ctx-portfw-pill' + warnCls + '" data-open-portfw-drawer="1" title="Open Ports and Firewall Manager">'
+      + '<span class="ctx-ic" aria-hidden="true">' + ic('ports') + '</span>'
+      + '<span>' + esc(label) + '</span>'
+      + '</button>';
+  }
+
+  function examToolPillHtml() {
+    if (!OBOL.report || typeof OBOL.report.scanRestrictedTools !== 'function' || !OBOL.store || !OBOL.store.active) return '';
+    var eng = OBOL.store.active();
+    if (!eng) return '';
+    var rt = OBOL.report.scanRestrictedTools(eng.activities || []);
+    if (!rt) return '';
+    if (rt.sqlmapRows && rt.sqlmapRows.length > 0) {
+      return '<a href="#/report" class="ctx-portfw-pill is-alert" data-exam-tool-warn="violation" title="Exam rule violation: sqlmap recorded in activity log">'
+        + '<span>Exam Alert: sqlmap Prohibited</span></a>';
+    }
+    var n = (rt.msfTargets || []).length;
+    if (n >= 2) {
+      return '<a href="#/report" class="ctx-portfw-pill is-alert" data-exam-tool-warn="violation" title="Exam rule violation: restricted Metasploit used on ' + esc(rt.msfTargets.join(', ')) + '">'
+        + '<span>MSF Violation: ' + n + '/1 Hosts</span></a>';
+    }
+    if (n === 1) {
+      return '<a href="#/report" class="ctx-portfw-pill is-warn" data-exam-tool-warn="single" title="Metasploit one-host exam allowance consumed on ' + esc(rt.msfTargets[0]) + '">'
+        + '<span>MSF Used: 1/1 Host (' + esc(rt.msfTargets[0]) + ')</span></a>';
+    }
+    return '';
+  }
+
   function render() {
     var bar = document.getElementById('ctxbar');
     if (!bar) return;
@@ -119,7 +165,7 @@
         + '<select id="ctx-target" aria-label="Active target"' + (tgt.disabled ? ' disabled' : '') + '>' + tgt.html + '</select></label>'
         + '</div>';
     }
-    if (onEng) html += '<nav class="ctx-subnav" aria-label="Engagement surfaces">' + subnavHtml(name, configured) + '</nav>';
+    if (onEng) html += '<nav class="ctx-subnav" aria-label="Engagement surfaces">' + subnavHtml(name, configured) + examToolPillHtml() + portFwPillHtml() + '</nav>';
     bar.innerHTML = html;
     bar.setAttribute('data-eng', onEng ? '1' : '0');
     bar.setAttribute('data-configured', configured ? '1' : '0');

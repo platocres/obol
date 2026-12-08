@@ -22,8 +22,16 @@
 
   var reduceMq = (root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)")) || null;
   function osReduce() { return !!(reduceMq && reduceMq.matches); }
-  function motionLevel() { return lsGet(LS_MOTION) === "off" ? "off" : "full"; }
-  function effectiveMotion() { return (osReduce() || motionLevel() === "off") ? "off" : "full"; }
+  function motionLevel() {
+    var m = lsGet(LS_MOTION);
+    return (m === "full" || m === "reduced") ? m : "off";
+  }
+  function effectiveMotion() {
+    var lvl = motionLevel();
+    if (lvl === "off") return "off";
+    if (osReduce() || lvl === "reduced") return "reduced";
+    return "full";
+  }
   function reduceMotion() { return effectiveMotion() !== "full"; }
 
   var canvas = null, ctx = null, rafId = 0, animName = null;

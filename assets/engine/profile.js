@@ -1,9 +1,9 @@
 /*!
- * obol engine — profile.js
+ * obol engine - profile.js
  * Engagement profile: platform/exam awareness (HTB, OffSec/OSCP, PWK, THM, HTB-CPTS, CTF,
  * OSWP, custom) + machine types. Decides which flag names/formats the hunt looks for, the
  * submittable-proof requirement, the exam-floor posture, and the ranking focus nudge.
- * Faithful JS port of  (browser subset — no shell command building
+ * Faithful JS port of  (browser subset - no shell command building
  * beyond the flag-hunt token helpers). Configuration, never a proof.
  */
 (function (root) {
@@ -40,7 +40,8 @@
       proof: { required_slots: ['local', 'root'],
         note: 'OffSec requires a screenshot of the flag with `ip a` (and hostname) visible in the same terminal, on the target host.',
         points: { local: 10, root: 10, flag: 10 }, pass_threshold: 70, ad_set_points: 40,
-        points_note: 'OSCP: local.txt + proof.txt = 20 pts/standalone machine; 70 to pass. The AD set scores all-or-nothing (40).' } },
+        ad_member_points: 10, ad_dc_points: 20, oscp_scoring_mode: 'oscp_plus',
+        points_note: 'OSCP+: local.txt + proof.txt = 20 pts/standalone machine; AD set awards 10 + 10 + 20 = 40 pts progressively (70 to pass). Legacy all-or-nothing (40) is available via oscpScoringMode.' } },
     pwk: { name: 'OffSec Labs', aliases: ['oscp-lab', 'oscp-labs', 'offsec-lab', 'offsec-labs', 'pen-200-labs', 'pen200-labs'],
       flags_enabled: true, default_lens: 'oscp+', report_profile: 'oscp',
       objective_label: 'local.txt, proof.txt',
@@ -85,7 +86,7 @@
       proof: { required_slots: [], no_flags: true,
         note: 'Client assessments have no CTF flags: capture reproducible command + output evidence and host identity for every finding to support business impact and remediation.',
         points_note: 'Organization Assessment: Focus on vulnerability validation, business impact proof, and actionable remediation guidance.' } },
-    oswp: { name: 'OffSec OSWP', aliases: ['offsec-wireless', 'wep-500', 'pen-210', 'pen210'],
+    oswp: { name: 'OffSec OSWP', hidden: true, aliases: ['offsec-wireless', 'wep-500', 'pen-210', 'pen210'],
       flags_enabled: false, default_lens: 'all', report_profile: 'oswp',
       platform_focus: ['wifi.', 'credential.'],
       objective_label: 'WPA/WEP Handshake & Key',
@@ -197,7 +198,7 @@
   function cleanFormats(fs) { return (fs || []).map(function (f) { return String(f || '').trim().toLowerCase(); }).filter(function (f) { return FORMAT_PATTERNS[f]; }); }
 
   function listPresets() {
-    return Object.keys(PRESETS).map(function (pid) {
+    return Object.keys(PRESETS).filter(function (pid) { return !PRESETS[pid].hidden; }).map(function (pid) {
       var p = PRESETS[pid];
       return { id: pid, name: p.name, flag_names: p.flag_names.slice(), flag_formats: p.flag_formats.slice(),
         flags_enabled: p.flags_enabled !== false,
@@ -222,6 +223,7 @@
     var wf = normalizeWorkflow(data.workflow);
     if (wf && wf !== DEFAULT_WORKFLOW) out.workflow = wf;
     ['candidate', 'osid', 'client', 'assessor'].forEach(function (k) { if (data[k] != null && data[k] !== '') out[k] = String(data[k]).trim(); });
+    if (data.oscpScoringMode === 'legacy_all_or_nothing' || data.oscpScoringMode === 'oscp_plus') out.oscpScoringMode = data.oscpScoringMode;
     if (Array.isArray(data.ad_set)) out.ad_set = data.ad_set.map(function (h) { return String(h).trim(); }).filter(Boolean);
     if (Array.isArray(data.scope)) out.scope = data.scope.map(function (s) { return String(s).trim(); }).filter(Boolean);
     return out;
@@ -250,6 +252,7 @@
     var spec = Object.assign({}, DEFAULT_PROOF, preset.proof || {});
     var slots = (spec.required_slots || []).filter(function (s) { return ['local', 'root', 'flag'].indexOf(s) >= 0; });
     var flagsOn = hasFlags(prof);
+    var scoringMode = prof.oscpScoringMode || spec.oscp_scoring_mode || 'oscp_plus';
     return {
       platform: prof.platform, platform_name: preset.name,
       flags_enabled: flagsOn, no_flags: !flagsOn || !!spec.no_flags,
@@ -259,7 +262,77 @@
       note: spec.note, points: Object.assign({}, spec.points),
       pass_threshold: parseInt(spec.pass_threshold || 0, 10), points_note: spec.points_note || '',
       ad_set: (prof.ad_set || []).slice(), ad_set_points: parseInt(prof.ad_set_points || spec.ad_set_points || 0, 10),
+      ad_member_points: parseInt(spec.ad_member_points || 10, 10),
+      ad_dc_points: parseInt(spec.ad_dc_points || 20, 10),
+      oscpScoringMode: scoringMode,
     };
+  }
+
+  function detectAdDomainController(adHosts, getFactsFn) {
+    if (!adHosts || !adHosts.length) return '';
+    function keyOf(h) { return String((h && (h.ip || h.host)) || '').trim().toLowerCase(); }
+    function hasKind(fList, k) {
+      if (!fList) return false;
+      if (typeof fList.has === 'function') return fList.has(k);
+      var arr = Array.isArray(fList) ? fList : (fList.facts || []);
+      for (var i = 0; i < arr.length; i++) { if (arr[i] && arr[i].kind === k) return true; }
+      return false;
+    }
+    function hasPort(h, fList, p) {
+      if (Array.isArray(h && h.open_ports) && h.open_ports.some(function (op) { return Number(op && (op.port || op)) === p; })) return true;
+      return hasKind(fList, 'port:' + p);
+    }
+    // 1. Explicit target.role === 'dc' (or machine_type === 'dc')
+    for (var i1 = 0; i1 < adHosts.length; i1++) {
+      var r = String(adHosts[i1].role || adHosts[i1].machine_type || '').trim().toLowerCase();
+      if (r === 'dc' || r === 'domain-controller' || r === 'ad-dc') return keyOf(adHosts[i1]);
+    }
+    // 2. Fact ad.domain_controller or ad.dc_candidate
+    for (var i2 = 0; i2 < adHosts.length; i2++) {
+      var f2 = getFactsFn ? getFactsFn(adHosts[i2]) : (adHosts[i2].facts || []);
+      if (hasKind(f2, 'ad.domain_controller') || hasKind(f2, 'ad.dc_candidate')) return keyOf(adHosts[i2]);
+    }
+    // 3. Ports 88 and 389 open on host while peer AD hosts lack port 88
+    var k88 = [];
+    for (var i3 = 0; i3 < adHosts.length; i3++) {
+      var f3 = getFactsFn ? getFactsFn(adHosts[i3]) : (adHosts[i3].facts || []);
+      if (hasPort(adHosts[i3], f3, 88)) k88.push({ idx: i3, has389: hasPort(adHosts[i3], f3, 389) });
+    }
+    if (k88.length === 1 && k88[0].has389) return keyOf(adHosts[k88[0].idx]);
+    // 4. Fact loot.ntds or hash.krbtgt attributed to host
+    for (var i4 = 0; i4 < adHosts.length; i4++) {
+      var f4 = getFactsFn ? getFactsFn(adHosts[i4]) : (adHosts[i4].facts || []);
+      if (hasKind(f4, 'loot.ntds') || hasKind(f4, 'hash.krbtgt')) return keyOf(adHosts[i4]);
+    }
+    return '';
+  }
+
+  function computeOscpAdScore(adHosts, rootedMap, opts) {
+    opts = opts || {};
+    var mode = opts.mode === 'legacy_all_or_nothing' ? 'legacy_all_or_nothing' : 'oscp_plus';
+    var adSet = (opts.adSet || []).map(function (s) { return String(s || '').trim().toLowerCase(); }).filter(Boolean);
+    var maxPts = parseInt(opts.maxPoints || 40, 10);
+    function isRooted(h) {
+      var ip = String((h && (h.ip || h.host)) || '').trim().toLowerCase();
+      var lbl = String((h && (h.hostname || h.label)) || '').trim().toLowerCase();
+      return !!(rootedMap && ((ip && rootedMap[ip]) || (lbl && rootedMap[lbl])));
+    }
+    if (mode === 'legacy_all_or_nothing') {
+      var allOk = adSet.length >= 3 ? adSet.every(function (k) { return !!(rootedMap && rootedMap[k]); })
+        : (adHosts && adHosts.length >= 3 && adHosts.every(isRooted));
+      return { mode: mode, points: allOk ? maxPts : 0, dcHost: detectAdDomainController(adHosts || [], opts.getFacts), dcCompromised: false, membersCompromised: 0 };
+    }
+    var dcKey = detectAdDomainController(adHosts || [], opts.getFacts);
+    var dcComp = false, members = 0;
+    (adHosts || []).forEach(function (h) {
+      if (!isRooted(h)) return;
+      var k = String((h && (h.ip || h.host)) || '').trim().toLowerCase();
+      if (dcKey && k === dcKey) dcComp = true;
+      else members++;
+    });
+    var pts = (dcComp ? 20 : 0) + Math.min(2, members) * 10;
+    if (pts > maxPts) pts = maxPts;
+    return { mode: mode, points: pts, dcHost: dcKey, dcCompromised: dcComp, membersCompromised: Math.min(2, members) };
   }
 
   function safeNames(names) {
@@ -279,6 +352,7 @@
     isExamPlatform: isExamPlatform, counterpartPlatform: counterpartPlatform,
     toggledPlatform: toggledPlatform, listPresets: listPresets, listMachineTypes: listMachineTypes, listWorkflows: listWorkflows,
     normalizeProfile: normalizeProfile, resolveFlagConfig: resolveFlagConfig, resolveProofConfig: resolveProofConfig,
+    detectAdDomainController: detectAdDomainController, computeOscpAdScore: computeOscpAdScore,
     linuxInameExpr: linuxInameExpr, windowsNameList: windowsNameList,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -427,7 +427,7 @@
       });
       U.on(mount, 'click', '[data-copy]', function (e, t) {
         e.preventDefault(); e.stopPropagation();
-        U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+        U.copy(t.getAttribute('data-copy'), t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
       });
       U.on(mount, 'click', '[data-pb-add]', function (e, t) { e.preventDefault(); e.stopPropagation(); togglePlaybook(t.getAttribute('data-pb-add')); syncPlaybookUI(mount); });
       U.on(mount, 'click', '[data-pb-addmove]', function (e, t) { e.preventDefault(); e.stopPropagation(); addMove(t.getAttribute('data-pb-addmove')); setPbOpen(true); syncPlaybookUI(mount); });
@@ -436,7 +436,7 @@
       U.on(mount, 'click', '[data-pb-down]', function (e, t) { e.preventDefault(); e.stopPropagation(); movePb(+t.getAttribute('data-pb-down'), 1); syncPlaybookUI(mount); });
       U.on(mount, 'click', '[data-pb-del]', function (e, t) { e.preventDefault(); e.stopPropagation(); delPb(+t.getAttribute('data-pb-del')); syncPlaybookUI(mount); });
       U.on(mount, 'click', '[data-pb-clear]', function (e, t) { e.preventDefault(); e.stopPropagation(); clearPb(); syncPlaybookUI(mount); });
-      U.on(mount, 'click', '[data-pb-copy]', function (e, t) { e.preventDefault(); e.stopPropagation(); U.copy(currentScript()).then(function (ok) { U.toast(ok ? 'Script copied' : 'Copy failed', ok ? '' : 'err'); }); });
+      U.on(mount, 'click', '[data-pb-copy]', function (e, t) { e.preventDefault(); e.stopPropagation(); U.copy(currentScript(), t).then(function (ok) { U.toast(ok ? 'Script copied' : 'Copy failed', ok ? '' : 'err'); }); });
       U.on(mount, 'click', '[data-pb-download]', function (e, t) { e.preventDefault(); e.stopPropagation(); var ok = downloadScript(); U.toast(ok ? 'Downloaded playbook.sh' : 'Download failed', ok ? '' : 'err'); });
       U.on(mount, 'click', '[data-pb-save]', function (e, t) { e.preventDefault(); e.stopPropagation(); saveToWorkspace(); U.toast('Saved to Workspace: obol-playbook.sh'); });
       // Pre-hydrate lazy move rows synchronously on summary click before <details> paints open (zero empty-frame flash).

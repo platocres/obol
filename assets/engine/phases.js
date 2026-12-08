@@ -1,6 +1,6 @@
 /*!
- * obol engine — phases.js
- * The engagement phase/flow model — one projection, shared by the planner and the graph.
+ * obol engine - phases.js
+ * The engagement phase/flow model - one projection, shared by the planner and the graph.
  * Phases order an engagement recon -> enum -> creds -> access -> escalate -> loot.
  * The frontier (furthest reached + 1) separates "how valuable is this fact" (priority)
  * from "is it time for it yet" (phase distance), so recon/low-risk enum sort ahead of a
@@ -45,6 +45,7 @@
     ['web.content_map', 'enum'], ['web.vhost', 'enum'], ['web.source', 'enum'],
     ['web.users', 'enum'], ['host.users', 'enum'], ['smtp.users', 'enum'], ['rsync.modules', 'enum'],
     ['web.parameterized', 'enum'], ['web.graphql_schema', 'enum'],
+    ['web.installer_exposed', 'enum'], ['loot.binary_artifact', 'enum'], ['irc.channels', 'enum'],
     ['hash.', 'creds'], ['kerberos.tickets', 'creds'], ['credential.', 'creds'],
     ['access.root', 'escalate'], ['access.system', 'escalate'],
     ['access.admin', 'escalate'], ['mssql.sysadmin', 'escalate'],
@@ -71,7 +72,7 @@
     ['scan.local.routes', 'lateral'], ['scan.local.interfaces', 'lateral'],
     ['scan.local.neighbors', 'lateral'],
     ['vuln.', 'escalate'], ['exploit.candidate', 'escalate'],
-    // scanner detection is ENUMERATION output, not post-foothold escalation — a longer,
+    // scanner detection is ENUMERATION output, not post-foothold escalation - a longer,
     // more-specific prefix wins over the generic vuln./finding. above.
     ['vuln.candidates', 'enum'], ['finding.scanner', 'enum'],
     ['web.lfi_confirmed', 'escalate'], ['web.sqli_confirmed', 'escalate'],
@@ -156,11 +157,33 @@
 
   function targetPhase(factset) {
     var kinds = [];
+    var hasFootholdOrShell = false;
+    var hasCredOrAuth = false;
     for (var i = 0; i < factset.facts.length; i++) {
-      if (factset.facts[i].state === ProofState.SUPPORTED) kinds.push(factset.facts[i].kind);
+      var f = factset.facts[i];
+      if (f.state === ProofState.SUPPORTED) {
+        var k = f.kind || '';
+        kinds.push(k);
+        if (/^(?:foothold\.|access\.(?:shell|command_exec|admin|system|root)|privesc\.|(?:winrm|ssh|rdp)\.authenticated$|mssql\.sysadmin$|db\.session$|loot\.(?:ntds|sam|lsa|lsass|dpapi|dcsync|shadow)|hash\.krbtgt$|persistence\.|ad\.(?:domain_control|dcsync_granted|dcsync_rights)$|objective\.|proof\.)/.test(k)) {
+          hasFootholdOrShell = true;
+        }
+        if (/^(?:credential\.|hash\.|kerberos\.tickets$|(?:smb|ldap|web|mssql|ftp)\.authenticated$|service\.web_terminal$|ad\.(?:graph\.collected|attack_paths|control_paths|acl_|delegation|rbcd|unconstrained|laps|gmsa|gpo_|computer_added)|adcs\.|web\.(?:lfi|sqli|cmdi|ssrf|upload|nosqli)_confirmed$|web\.authz_bypass$)/.test(k)) {
+          hasCredOrAuth = true;
+        }
+      }
     }
     if (!kinds.length) return 'recon';
-    return maxByPhase(kinds);
+    var best = null, bestIdx = -1;
+    for (var j = 0; j < kinds.length; j++) {
+      var kind = kinds[j];
+      var ph = (!hasFootholdOrShell && /^(?:vuln\.|exploit\.)/.test(kind)) ? 'enum' : phaseOfKind(kind);
+      var idx = phaseIndex(ph);
+      if (idx > bestIdx) { bestIdx = idx; best = ph; }
+    }
+    if (!hasFootholdOrShell && bestIdx > PHASE_INDEX.creds) {
+      return hasCredOrAuth ? 'creds' : 'enum';
+    }
+    return best;
   }
 
   // The phase index the target is actively pushing into: furthest reached + 1 (capped).
@@ -175,15 +198,26 @@
       && typeof action.eligible === 'function' && factset && action.eligible(factset)) {
       return 0;
     }
+    if (action && action.transition === 'dcsync' && factset && typeof action.eligible === 'function' && action.eligible(factset)
+      && (factset.has('ad.control_paths') || factset.has('ad.domain_control') || factset.has('access.admin') || factset.has('credential.admin'))) {
+      return 0;
+    }
     var actPhase = phaseOfAction(action);
     var frontier = frontierIndex(factset);
     if (action && factset && actPhase === 'access' && frontier === 2
       && typeof action.eligible === 'function' && action.eligible(factset)) {
       var reqs = [].concat(action.requires || [], action.requires_all || [], action.requires_any || []);
       var hasCredOrHashReq = reqs.some(function (k) { return /^(?:credential\.|hash\.)/.test(k || ''); });
-      if (!hasCredOrHashReq && Array.isArray(factset.facts) && factset.facts.some(function (f) {
-        return f && f.state === ProofState.SUPPORTED
-          && /^(?:web\.fingerprint\.|vuln\.|exploit\.versioned_banner$|service\.(?:web_terminal|ajp13|java-rmi|jenkins)$|web\.(?:upload_form|sqli_candidate|parameterized|lfi_candidate|cmdi_candidate|ssti_candidate|ssrf_candidate|xxe_candidate|nosqli_candidate)$|rsync\.modules$|ftp\.anon_write$)/.test(f.kind || '');
+      var hasConfirmedRceVuln = Array.isArray(factset.facts) && factset.facts.some(function (f) {
+        return f && f.state === ProofState.SUPPORTED && /^vuln\..*_rce$/.test(f.kind || '') && reqs.indexOf(f.kind) >= 0;
+      });
+      if ((!hasCredOrHashReq || hasConfirmedRceVuln) && Array.isArray(factset.facts) && factset.facts.some(function (f) {
+        if (!f || f.state !== ProofState.SUPPORTED) return false;
+        var fk = f.kind || '';
+        if (/^(?:exploit\.(?:versioned_banner|edb_candidate|script_inspected)$|vuln\.|service\.aerospike$|aerospike\.reachable$)/.test(fk)) {
+          return reqs.indexOf(fk) >= 0;
+        }
+        return /^(?:web\.fingerprint\.|service\.(?:web_terminal|ajp13|java-rmi|jenkins)$|web\.(?:installer_exposed|upload_form|sqli_candidate|parameterized|lfi_candidate|cmdi_candidate|ssti_candidate|ssrf_candidate|xxe_candidate|nosqli_candidate)$|rsync\.modules$|ftp\.anon_write$)/.test(fk);
       })) {
         return 0;
       }

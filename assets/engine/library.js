@@ -258,8 +258,8 @@
 
   // fill a template from the active engagement's facts/params (the "relevant to my box" affordance),
   // or return it tokenised. Reuses the one filler, so a Library command matches what the coach would run.
-  L.fill = function (template, facts, params) {
-    try { return OBOL.command.fillCommand({ commands: [{ run: template }] }, facts, { params: params || {} }, 0).filled; }
+  L.fill = function (template, facts, params, opts) {
+    try { return OBOL.command.fillCommand({ commands: [{ run: template }] }, facts, { params: params || {}, previewMode: !!(opts && opts.previewMode) }, 0).filled; }
     catch (e) { return template; }
   };
 

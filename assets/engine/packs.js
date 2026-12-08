@@ -1,5 +1,5 @@
 /*!
- * obol engine — packs.js
+ * obol engine - packs.js
  * Loads the Action list from the generated OBOL.packData global (data/packs-bundle.js).
  * Caches the deduped Action array. Also exposes the non-action data packs (findings
  * catalog, web fingerprints, known exploits, KEV, scripts) for the report/tools surfaces.

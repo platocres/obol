@@ -1693,11 +1693,6 @@
       var txt = t.getAttribute('data-wb-copy') || '';
       if (!txt) return;
       if (U && U.copy) U.copy(txt, t);
-      else if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).catch(function () {});
-        var orig = t.textContent; t.textContent = 'Copied!';
-        setTimeout(function () { t.textContent = orig; }, 1200);
-      }
     });
 
     // Send sample output to Coach sandbox

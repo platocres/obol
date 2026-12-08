@@ -43,8 +43,40 @@
         (facts.facts || []).forEach(function (f) { if (f.kind === k && f.state === 'supported') scopes[f.scope] = true; });
         Object.keys(scopes).forEach(function (scope) {
         var d = docs[k];
-        var params = Object.assign({}, (act && act.params) || {}, /^host:/.test(scope) ? { target: scope.slice(5) } : {});
-        var code = String(d.code || '').replace(/<(?:dc-ip|target-ip|target)>/g, '{{target}}')
+        var scopeTgt = /^host:/.test(scope) ? scope.slice(5) : ((act && act.activeTarget) || '');
+        var params = Object.assign({}, (act && act.params) || {}, scopeTgt ? { target: scopeTgt } : {});
+        var rawDocCode = String(d.code || '');
+        if (k === 'blocker.clock_skew') {
+          var evSkewOff = '';
+          (facts.facts || []).forEach(function (sf) {
+            if (evSkewOff || !sf || sf.state !== 'supported') return;
+            if (scopeTgt && sf.scope && sf.scope.indexOf('host:') === 0 && sf.scope !== ('host:' + scopeTgt)) return;
+            if ((sf.kind === 'kerberos.clock_skew' || sf.kind === 'host.clock_skew' || sf.kind === 'blocker.clock_skew') && sf.value) {
+              if (sf.value.faketime_arg) evSkewOff = String(sf.value.faketime_arg).trim();
+              else if (typeof sf.value.offset_seconds === 'number' && Math.abs(sf.value.offset_seconds) >= 120) {
+                evSkewOff = (sf.value.offset_seconds >= 0 ? '+' : '-') + Math.abs(Math.round(sf.value.offset_seconds)) + 's';
+              }
+            }
+          });
+          var evKrbCmd = '';
+          var acts = (act && Array.isArray(act.activities)) ? act.activities : [];
+          for (var ai = acts.length - 1; ai >= 0; ai--) {
+            var ac = acts[ai];
+            var acCmd = String((ac && (ac.command || ac.cmd)) || '').trim();
+            if (!acCmd || /^\s*(?:sudo\s+)?(?:rdate|ntpdate|ntpsec-ntpdate|faketime)\b/i.test(acCmd)) continue;
+            if (/\bimpacket-(?:GetUserSPNs|GetNPUsers|getTGT|getST)\b|\b(?:nxc|netexec)\s+ldap\b|\bbloodyAD\b|\bcertipy\b|\bkerbrute\b/i.test(acCmd)) {
+              evKrbCmd = acCmd;
+              break;
+            }
+          }
+          if (!evSkewOff) {
+            var evDc = scopeTgt || '127.0.0.1';
+            rawDocCode = rawDocCode.replace(/faketime\s+-f\s+['"]?<skew_offset>['"]?/i,
+              'faketime "$(DC_T=$(rdate -n -p ' + evDc + ' 2>/dev/null || net time -S ' + evDc + ' 2>/dev/null); date -d "${DC_T:-now}" \'+%Y-%m-%d %H:%M:%S\')"');
+          }
+          rawDocCode = rawDocCode.replace(/<skew_offset>/g, evSkewOff).replace(/<kerberos_command>/g, evKrbCmd || 'date');
+        }
+        var code = rawDocCode.replace(/<(?:dc-ip|target-ip|target)>/g, '{{target}}')
           .replace(/<(?:user|username)>/g, '{{user}}').replace(/<domain>/g, '{{domain}}').replace(/<share>/g, '{{share}}');
         if (code && OBOL.command) code = OBOL.command.fillTemplate(code, facts, { params: params });
         cards.push(
@@ -259,10 +291,12 @@
     if (file.size > FILE_MAX) { U.toast('That file is over 25 MB, attach the relevant portion instead', 'err'); return; }
     var r = new FileReader();
     r.onload = function () {
-      ingest(String(r.result || ''), (document.getElementById('ev-cmd') || {}).value || '', { source: 'file', fileName: file.name });
+      var decoded = (OBOL.ingest && OBOL.ingest.decodeTextFileBytes) ? OBOL.ingest.decodeTextFileBytes(r.result) : String(r.result || '');
+      ingest(decoded, (document.getElementById('ev-cmd') || {}).value || '', { source: 'file', fileName: file.name });
     };
     r.onerror = function () { U.toast('Could not read that file', 'err'); };
-    r.readAsText(file);
+    if (typeof r.readAsArrayBuffer === 'function') r.readAsArrayBuffer(file);
+    else r.readAsText(file);
   }
 
   // The coach's current top move, named for the post-import summary. Mirrors path.js's frontier
@@ -365,9 +399,15 @@
       if (!pending) { impFileEl.value = ''; return; }
       files.forEach(function (f) {
         var r = new FileReader();
-        r.onload = function () { window._obolImpFiles.push(String(r.result || '')); names.push(f.name); if (--pending === 0) done(); };
+        r.onload = function () {
+          var decoded = (OBOL.ingest && OBOL.ingest.decodeTextFileBytes) ? OBOL.ingest.decodeTextFileBytes(r.result) : String(r.result || '');
+          window._obolImpFiles.push(decoded);
+          names.push(f.name);
+          if (--pending === 0) done();
+        };
         r.onerror = function () { if (--pending === 0) done(); };
-        r.readAsText(f);
+        if (typeof r.readAsArrayBuffer === 'function') r.readAsArrayBuffer(f);
+        else r.readAsText(f);
       });
       function done() {
         var el = document.getElementById('ev-imp-result');
@@ -380,11 +420,11 @@
     U.on(mount, 'click', '.ev-copy', function (e, t) {
       var el = document.getElementById(t.getAttribute('data-copy'));
       if (!el) return;
-      U.copy(el.textContent).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(el.textContent, t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     U.on(mount, 'click', '.btn-copy', function (e, t) {
       var val = t.getAttribute('data-copy');
-      if (val) U.copy(val).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+      if (val) U.copy(val, t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
     });
     U.on(mount, 'click', '[data-dismiss-blocker]', function (e, t) {
       var k = t.getAttribute('data-dismiss-blocker');

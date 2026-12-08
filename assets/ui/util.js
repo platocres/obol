@@ -25,17 +25,32 @@
       var el = btn;
       if (!el && typeof document !== 'undefined' && document.activeElement) {
         var ae = document.activeElement;
-        if (ae.classList && (ae.classList.contains('btn-copy') || ae.hasAttribute('data-copy') || ae.hasAttribute('data-copyval'))) {
+        if (ae.classList && (ae.classList.contains('btn-copy') || ae.hasAttribute('data-copy') || ae.hasAttribute('data-copyval') || ae.hasAttribute('data-gvcopy') || ae.hasAttribute('data-wb-copy') || ae.hasAttribute('data-pb-copy') || ae.hasAttribute('data-mc-copy') || ae.hasAttribute('data-term-copy') || ae.hasAttribute('data-copy-cmd'))) {
           el = ae;
         }
       }
       if (!el || !el.classList) return;
+      var isIconOnly = el.classList.contains('ns-cmd-copy') || (!String(el.textContent || '').trim() && !!el.querySelector('svg'));
+      if (isIconOnly) {
+        if (el._origCopyHtml == null) el._origCopyHtml = el.innerHTML;
+        if (typeof OBOL.ic === 'function') el.innerHTML = OBOL.ic('check');
+        el.classList.add('is-copied');
+        clearTimeout(el._copyTimer);
+        el._copyTimer = setTimeout(function () {
+          if (el._origCopyHtml != null) el.innerHTML = el._origCopyHtml;
+          el.classList.remove('is-copied');
+        }, 1500);
+        return;
+      }
+      var hasChildHtml = Boolean(el.children && el.children.length > 0);
+      if (hasChildHtml && el._origCopyHtml == null) el._origCopyHtml = el.innerHTML;
       if (el._origCopyLabel == null) el._origCopyLabel = el.textContent;
       el.textContent = 'Copied!';
       el.classList.add('is-copied');
       clearTimeout(el._copyTimer);
       el._copyTimer = setTimeout(function () {
-        el.textContent = el._origCopyLabel || 'Copy';
+        if (hasChildHtml && el._origCopyHtml != null) el.innerHTML = el._origCopyHtml;
+        else el.textContent = el._origCopyLabel || 'Copy';
         el.classList.remove('is-copied');
       }, 1500);
     } catch (e) {}
@@ -43,10 +58,13 @@
 
   function copy(text, btn) {
     var str = String(text == null ? '' : text);
-    var p = (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText)
-      ? navigator.clipboard.writeText(str).then(function () { return true; }, function () { return fallbackCopy(str); })
-      : Promise.resolve(fallbackCopy(str));
+    var isFileProto = typeof location !== 'undefined' && location.protocol === 'file:';
+    var hasClipApi = typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function';
+    var p = (isFileProto || !hasClipApi)
+      ? Promise.resolve(fallbackCopy(str))
+      : navigator.clipboard.writeText(str).then(function () { return true; }, function () { return fallbackCopy(str); });
     return p.then(function (ok) {
+      ok = !!ok;
       if (ok) {
         flashCopyBtn(btn);
         var flat = str.replace(/\s+/g, ' ').trim();
@@ -60,10 +78,26 @@
   }
   function fallbackCopy(text) {
     try {
+      if (typeof document === 'undefined' || !document.body) return false;
       var ta = document.createElement('textarea');
-      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'absolute'; ta.style.left = '-9999px';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-      return true;
+      ta.value = String(text == null ? '' : text);
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      if (typeof ta.focus === 'function') ta.focus();
+      if (typeof ta.select === 'function') ta.select();
+      if (typeof ta.setSelectionRange === 'function') ta.setSelectionRange(0, ta.value.length);
+      var ok = false;
+      try {
+        ok = !!(typeof document.execCommand === 'function' && document.execCommand('copy'));
+      } catch (_e) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
     } catch (e) { return false; }
   }
 

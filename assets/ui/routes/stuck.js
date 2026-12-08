@@ -364,7 +364,7 @@
     // exactly as long as the view they serve. A stray re-mount just binds to the current .stuck.
     var root = _mount.querySelector('.stuck') || _mount;
 
-    U.on(root, 'click', '.btn-copy', function (e, t) { U.copy(t.getAttribute('data-copy')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); }); });
+    U.on(root, 'click', '.btn-copy', function (e, t) { U.copy(t.getAttribute('data-copy'), t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); }); });
 
     // interview answers. The seed button is also a .stuck-ans (so it matches visually), but its action
     // lives in the [data-seed] handler below; skip it here, or this handler's rebuild() would detach the

@@ -1,5 +1,5 @@
 /*!
- * obol ui — boot.js — app entrypoint. Inits the store, wires the shell (engagement picker,
+ * obol ui - boot.js - app entrypoint. Inits the store, wires the shell (engagement picker,
  * params, facts panel), registers routes, and starts the router. Route bundles beyond the
  * critical path are loaded lazily by the router's ensure() hooks (see lazy.js).
  */
@@ -61,7 +61,7 @@
     if (paramsEl && !typingInParams) {
       // Redaction is opt-in across obol: a secret you recovered shows in cleartext by default so you can
       // read the password you just selected, and is masked (type=password) only when the report's Redact
-      // Secrets toggle is on. This matches the credential switcher and the coach rail — no field hides a
+      // Secrets toggle is on. This matches the credential switcher and the coach rail - no field hides a
       // value you own unless you asked it to.
       var redact = !!(eng.ui || {}).reportRedact;
       paramsEl.innerHTML = PARAM_FIELDS.map(function (f) {
@@ -82,7 +82,13 @@
     // credential switcher (collected creds → click to fill commands)
     if (OBOL.credbar) OBOL.credbar.render();
     var credsCountEl = document.getElementById('creds-count');
-    if (credsCountEl) { var nc = (OBOL.creds && OBOL.creds.gather) ? OBOL.creds.gather().length : 0; credsCountEl.textContent = nc ? String(nc) : ''; }
+    if (credsCountEl) {
+      var rawCredsBoot = (OBOL.creds && OBOL.creds.gather) ? OBOL.creds.gather(eng) : [];
+      var nc = (OBOL.credbar && typeof OBOL.credbar.groupDisplayCreds === 'function')
+        ? OBOL.credbar.groupDisplayCreds(rawCredsBoot, eng).length
+        : rawCredsBoot.length;
+      credsCountEl.textContent = nc ? String(nc) : '';
+    }
 
     // facts panel (collapsible, collapsed by default: a dev/power-user surface, kept but out of the way)
     var factsEl = document.getElementById('facts-list');
@@ -94,7 +100,7 @@
         factsEl.innerHTML = '<li class="facts-empty">No facts yet. Add one below, or paste tool output on Evidence.</li>';
       } else {
         // Collapse by (kind, scope): several facts can share a claim but differ in an incidental
-        // value — ldap.reachable proven by nmap AND nxc, or service.msrpc seen on six high ports —
+        // value - ldap.reachable proven by nmap AND nxc, or service.msrpc seen on six high ports -
         // so one row per claim (with an ×N count) reads far cleaner than a pile of identical labels.
         var groups = {}, order = [];
         fs.facts.forEach(function (f) {
@@ -104,6 +110,7 @@
           g.facts.push(f);
           if (f.created_at > g.newest) g.newest = f.created_at;
         });
+        var multiTgt = ((OBOL.store.active() || {}).targets || []).length > 1;
         factsEl.innerHTML = order.map(function (k) { return groups[k]; })
           .sort(function (a, b) { return b.newest - a.newest; })
           .map(function (g) {
@@ -114,8 +121,15 @@
             var uports = ports.filter(function (p, i) { return ports.indexOf(p) === i; }).sort(function (a, b) { return a - b; });
             var count = g.facts.length;
             var title = g.scope + (uports.length ? ' · ports ' + uports.join(', ') : '') + (count > 1 ? ' · ' + count + ' observations' : '');
+            var scopeBadge = '';
+            if (multiTgt && g.scope && g.scope.indexOf('host:') === 0 && g.scope !== 'host:target') {
+              var hip = g.scope.slice(5);
+              var shortHost = /^\d+\.\d+\.\d+\.(\d+)$/.test(hip) ? ('.' + RegExp.$1) : hip.slice(0, 8);
+              scopeBadge = '<span class="fact-scope" title="' + esc(hip) + '">' + esc(shortHost) + '</span>';
+            }
             return '<li class="fact-item ' + cls + '" title="' + esc(title) + '">'
               + '<code>' + esc(g.kind) + '</code>'
+              + scopeBadge
               + (count > 1 ? '<span class="fact-count" aria-label="' + count + ' observations">×' + count + '</span>' : '')
               + '<button class="fact-del" data-fact-kind="' + esc(g.kind) + '" data-fact-scope="' + esc(g.scope) + '" title="Remove">×</button></li>';
           }).join('');
@@ -213,7 +227,7 @@
       renderSidebar(); OBOL.router.render();
     });
 
-    // guided fact picker (sidebar) — friendly labels + an advanced raw-kind escape hatch
+    // guided fact picker (sidebar) - friendly labels + an advanced raw-kind escape hatch
     var fpEl = document.getElementById('fact-pick');
     if (fpEl && OBOL.factpick) OBOL.factpick.mount(fpEl, function (kind) {
       var scope = 'host:' + ((OBOL.store.active().params || {}).target || 'target');
@@ -235,7 +249,7 @@
     // credential switcher click/keyboard handling (delegated, wired once)
     if (OBOL.credbar) OBOL.credbar.mount();
 
-    // (skin/motion/opacity live in the bottom-right settings panel — see settings.js)
+    // (skin/motion/opacity live in the bottom-right settings panel - see settings.js)
 
     // re-render sidebar whenever state that affects sidebar inputs/creds/facts changes
     var SIDEBAR_SKIP_REASONS = { playbook: 1, checklist: 1, ws: 1 };

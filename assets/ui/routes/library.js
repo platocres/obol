@@ -86,8 +86,8 @@
   }
 
   function moveCmdRows(move) {
-    var facts = engFacts(), params = engParams(), filled = [];
-    try { filled = OBOL.command.fillAll(move, facts, { params: params }); } catch (e) { filled = []; }
+    var facts = engFacts(), params = engParams(), filled = [], preview = !hasEng();
+    try { filled = OBOL.command.fillAll(move, facts, { params: params, previewMode: preview }); } catch (e) { filled = []; }
     var cmds = (move.commands && move.commands.length) ? move.commands : (move.command ? [{ run: move.command }] : []);
     if (!cmds.length) return '<p class="lib-cmd-none">This move carries no command template (it is a decision or a manual step).</p>';
     return cmds.map(function (c, i) {
@@ -475,7 +475,7 @@
     U.on(rootEl, 'click', '.lib-copy', function (e, t) {
       e.stopPropagation(); var command = t.getAttribute('data-copy');
       if (OBOL.ingest && OBOL.ingest.setLastCopied) OBOL.ingest.setLastCopied({command:command,actionId:t.getAttribute('data-copy-action') || '',locus:t.getAttribute('data-copy-locus') || 'remote',target:engParams().target || ''});
-      U.copy(command).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+      U.copy(command, t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
     });
 
     if (_lens === 'moves') {

@@ -1,5 +1,5 @@
 /*!
- * obol ui — mobile.js — the phone/tablet app chrome.
+ * obol ui - mobile.js - the phone/tablet app chrome.
  * Narrow screens get a native-style shell: a bottom tab bar for the primary sections (+ a More
  * sheet for the rest), an appbar hamburger that opens the engagement drawer (switcher, params,
  * facts), and an appbar search button that opens the command palette. A single scrim backs both

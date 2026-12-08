@@ -258,7 +258,7 @@
         // terminal/report facts: loot, proof, observations, and recorded credential MATERIAL whose
         // usable form (credential.available / .candidate) is emitted alongside - the material fact
         // itself feeds the report, not another move, so it is not a wiring dead-end.
-        var term = /^(objective|flag|proof|loot\.|config\.review|defense\.|advice\.|snmp\.info|host\.|web\.(server|tech|title|content_map|source)|dns\.|tls\.|http\.(headers|cors|body|redirect|methods|exposed)$|persistence\.|credential\.(plaintext|admin)$|db\.creds$|pivot\.active$|lateral\.movement$|ad\.(gpo_control|sid_history)$|scan\.(nmap\.vuln|local\.interfaces)$|service\.(vnc|mail|http3)$|vuln\.candidates$|privesc\.stored_credentials$)/.test(f);
+        var term = /^(objective|flag|proof|loot\.|config\.review|defense\.|egress\.|advice\.|snmp\.(info|process_daemon)|irc\.channels$|host\.|web\.(server|tech|title|content_map|source|installer_exposed)|dns\.|tls\.|http\.(headers|cors|body|redirect|methods|exposed)$|persistence\.|credential\.(plaintext|admin)$|auth\.pass_the_hash$|db\.creds$|pivot\.active$|lateral\.movement$|ad\.(gpo_control|sid_history|kerberoastable|password_policy)$|scan\.(nmap\.vuln|local\.(interfaces|routes))$|service\.(vnc|mail|http3)$|vuln\.candidates$|privesc\.(stored_credentials|writable_script|script_inspected|ref_file_inspected)$)/.test(f);
         if (!consumed && !hand && !term) wiring.deadEnd.push({ id: m.id, fact: f });
       });
     });
@@ -286,7 +286,7 @@
     var mintedAll = {};
     Object.keys(pc).forEach(function (id) { (pc[id].minted || []).forEach(function (k) { mintedAll[k] = 1; }); });
     var orphanParserFacts = Object.keys(mintedAll).filter(function (k) {
-      return !allProduced[k] && !allRequired[k] && !/^(host\.|scan\.|ports\.open|port:|web\.|service\.|.*\.reachable$|objective\.|blocker\.|credential\.validation$|ad\.(domain_sid|acl_paths|group_joined|rbcd|delegation|sccm_candidates)$|pivot\.(candidate|ports)$|db\.(hashes|linked_server)$|mssql\.linked_servers$|oracle\.sid$|redis\.unauth$|mongo\.unauth$|memcached\.open$|x11\.unauth$|smtp\.(open_relay|users)$)/.test(k);
+      return !allProduced[k] && !allRequired[k] && !/^(host\.|egress\.|listener\.|scan\.|ports\.open|port:|web\.|service\.|.*\.reachable$|objective\.|blocker\.|credential\.validation$|irc\.channels$|snmp\.process_daemon$|loot\.binary_artifact$|docker\.images$|privesc\.(?:writable_script|suspicious_script|path_hijack|writable_service_binary|modifiable_service_dacl|modifiable_service_registry|seloaddriver|doas|writable_systemd_unit|ps_history|ld_preload)$|ad\.(domain_sid|acl_paths|group_joined|rbcd|delegation|sccm_candidates|kerberoastable|password_policy|forest)$|kerberos\.clock_skew$|mysql\.local_only$|ftp\.listing_empty$|pivot\.(candidate|candidate_subnet|ports|tunnel\.active|listener_active)$|db\.(hashes|linked_server)$|mssql\.(linked_servers|info)$|oracle\.sid$|redis\.unauth$|mongo\.(unauth|info)$|vnc\.unauth$|memcached\.open$|x11\.unauth$|smtp\.(open_relay|users)$)/.test(k);
     });
 
     // coverage: expected techniques per port with no backing move

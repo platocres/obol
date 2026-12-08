@@ -150,10 +150,11 @@
   function buildLists(entries) {
     var users = [], pws = [], ntlm = [], asrep = [], tgs = [], combos = [];
     entries.forEach(function (e) {
-      if (isRealUser(e.user)) users.push(e.user);
+      var realU = isRealUser(e.user) && !(e.type === 'TOKEN' && /^git:/i.test(e.user));
+      if (realU) users.push(e.user);
       if (e.secret) pws.push(e.secret);
-      if (e.nthash && isRealUser(e.user)) ntlm.push(e.user + ':' + e.nthash);
-      if (e.secret && isRealUser(e.user)) combos.push(e.user + ':' + e.secret);
+      if (e.nthash && realU) ntlm.push(e.user + ':' + e.nthash);
+      if (e.secret && realU) combos.push(e.user + ':' + e.secret);
       if (e.type === 'AS-REP' && e.krbhash) asrep.push(e.krbhash);
       if (e.type === 'TGS' && e.krbhash) tgs.push(e.krbhash);
     });
@@ -176,9 +177,16 @@
       if (!e.user && !e.secret && !e.nthash && !e.krbhash) return;
       var isKrb = e.type === 'AS-REP' || e.type === 'TGS';
       var k = isKrb ? (e.type + '|' + e.user.toLowerCase())
+        : e.type === 'TOKEN' ? ('TOKEN|' + (e.secret || '') + '|' + hostFromScope(scope))
         : (e.user.toLowerCase() + '|' + (e.domain || '').toLowerCase() + '|' + (e.secret || e.nthash || '') + '|' + e.type);
-      if (seen[k]) return; seen[k] = 1;
+      if (seen[k]) {
+        if (e.type === 'TOKEN' && seen[k].user === '(git-token)' && e.user && e.user !== '(git-token)') {
+          seen[k].user = e.user;
+        }
+        return;
+      }
       e.scopeHost = hostFromScope(scope); e.scopeDom = domFromScope(scope);
+      seen[k] = e;
       entries.push(e);
     }
     (OBOL.creds.gather(eng, fs) || []).forEach(function (c) {
@@ -199,7 +207,14 @@
     facts.filter(function (f) { return f.kind === 'credential.candidate'; }).forEach(function (f) {
       var v = f.value || {};
       if (v.kind === 'machine_account' && v.user) add({ user: v.user, domain: v.domain || '', secret: v.password || '', type: 'PW', src: 'addcomputer' }, f.scope);
-      if (v.kind === 'gpp_cpassword') (v.values || []).forEach(function (pw) { add({ user: v.user || '(gpp)', domain: v.domain || '', secret: pw, type: 'PW', src: 'gpp' }, f.scope); });
+      else if (v.kind === 'gpp_cpassword') (v.values || []).forEach(function (pw) { add({ user: v.user || '(gpp)', domain: v.domain || '', secret: pw, type: 'PW', src: 'gpp' }, f.scope); });
+      else if (v.kind === 'vcs_token' && v.token) {
+        var repoHint = '';
+        if (v.remote) { var rm = String(v.remote).match(/github\.com\/([^\/\s]+(?:\/[^\/\s.]+)?)/i); if (rm) repoHint = rm[1]; }
+        add({ user: v.user || (repoHint ? ('git:' + repoHint) : '(git-token)'), domain: '', secret: v.token, type: 'TOKEN', src: 'git-config' }, f.scope);
+      } else if (v.user && (v.password || v.secret)) {
+        add({ user: v.user, domain: v.domain || '', secret: v.password || v.secret, type: 'PW', src: v.source || 'candidate' }, f.scope);
+      }
     });
     var userSeen = {}; entries.forEach(function (e) { if (e.user) userSeen[e.user.toLowerCase()] = 1; });
     facts.filter(function (f) { return f.kind === 'ad.user_list'; }).forEach(function (f) {
@@ -602,7 +617,7 @@
       mount._cvBound = true;
       U.on(mount, 'click', '[data-copyval]', function (e, t) {
         e.preventDefault(); e.stopPropagation();
-        U.copy(t.getAttribute('data-copyval')).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
+        U.copy(t.getAttribute('data-copyval'), t).then(function (ok) { U.toast(ok ? 'Copied' : 'Copy failed', ok ? '' : 'err'); });
       });
       U.on(mount, 'click', '[data-mass-sweep-paste]', function (e, t) {
         e.preventDefault(); e.stopPropagation();

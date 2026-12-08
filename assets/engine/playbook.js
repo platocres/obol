@@ -1,5 +1,5 @@
 /*!
- * obol engine — playbook.js — turn a set of chosen pack commands into a runnable, parameterized bash
+ * obol engine - playbook.js - turn a set of chosen pack commands into a runnable, parameterized bash
  * script. Pure over its arguments (no store reads/writes): the Checklist route owns the selection
  * (eng.playbook = [{id, idx}]) and passes it here to resolve and render.
  *
